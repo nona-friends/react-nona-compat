@@ -5,6 +5,7 @@ import { checkEditorText } from './bru.js'
 import Request, { fileError } from './Request'
 import Runner from './Runner.jsx'
 import Transfer from './Transfer.jsx'
+import HistoryBrowser from './HistoryBrowser.jsx'
 
 const pageSize = 7
 
@@ -90,6 +91,8 @@ function Variables({ environment, onClose, onSave }) {
 
 export default function Collection({ directory, preferred, timeout, trace, historyPath, workspace, socketCa, grpc }) {
   const [transfer, setTransfer] = useState(false)
+  const [browsing, setBrowsing] = useState(false)
+  const [historyChange, setHistoryChange] = useState(null)
   const [busy, setBusy] = useState(false)
   // Retain the last event reader across request switches. A single live
   // exchange owns the collection's mutable script context at a time.
@@ -135,7 +138,7 @@ export default function Collection({ directory, preferred, timeout, trace, histo
     setActive(next)
   }
   return <>
-  <row hidden={transfer}>
+  <row hidden={transfer || browsing}>
     <column panel width={244}>
       <text heading>{shorten(name, 18)}</text>
       <text hint>Environment</text>
@@ -163,7 +166,11 @@ export default function Collection({ directory, preferred, timeout, trace, histo
         onClick={() => activate(requests.find(item => item.path === stream.path))}>Return to stream</button>}
       <button width="fill" disabled={runner || editing || !!stream?.live || !matches.length}
         onClick={() => { setNote(''); setRunner(true) }}>Collection runner</button>
-      <button width="fill" disabled={runner || editing || busy || !!stream?.live} onClick={() => setTransfer(true)}>Collections</button>
+      <row>
+        <button width="fill" disabled={runner || editing || busy || !!stream?.live} onClick={() => setTransfer(true)}>Collections</button>
+        {!!historyPath && <button width={94} disabled={runner || editing || busy || !!stream?.live}
+          onClick={() => setBrowsing(true)}>History</button>}
+      </row>
     </column>
     <column>
       {!!note && <text>{note}</text>}
@@ -176,11 +183,20 @@ export default function Collection({ directory, preferred, timeout, trace, histo
               <Request entry={item} path={item.path} drafts={drafts} runtime={runtime}
                 chooseFile={workspace?.chooseFile} environment={environment} timeout={timeout} trace={trace} socketCa={socketCa} grpc={grpc}
                 hidden={item !== active} onStreamPath={setStream} streamElsewhere={stream?.live && item.path !== stream.path}
-                onSaved={saved} onBusy={item === active ? setBusy : undefined} historyPath={historyPath} />
+                onSaved={saved} onBusy={item === active ? setBusy : undefined} historyPath={historyPath}
+                historyChange={historyChange} />
             </column>)
           : <text>No requests in this collection.</text>}
     </column>
   </row>
   {transfer && <Transfer workspace={workspace} directory={directory} dirty={!!drafts.size} back={() => setTransfer(false)} />}
+  {browsing && <HistoryBrowser file={historyPath} requests={requests}
+    onChange={paths => setHistoryChange({ paths })} back={() => setBrowsing(false)}
+    open={item => {
+      activate(item)
+      setQuery('')
+      setFirst(Math.floor(requests.indexOf(item) / pageSize) * pageSize)
+      setBrowsing(false)
+    }} />}
   </>
 }

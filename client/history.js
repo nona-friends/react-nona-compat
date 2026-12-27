@@ -6,6 +6,7 @@ const format = 'nona-bruno-history-v1'
 const maxBytes = 2 * 1024 * 1024
 const maxGroups = 32
 const maxEntries = 5
+const bodyTypes = ['none', 'json', 'text', 'graphql', 'xml', 'sparql', 'formUrlEncoded', 'multipartForm', 'file']
 
 function fail(message = 'Invalid response history. The file was left unchanged.', code = 'BRU_INVALID') {
   const error = new Error(message)
@@ -13,12 +14,18 @@ function fail(message = 'Invalid response history. The file was left unchanged.'
   throw error
 }
 
-function requestId(file, request) {
-  for (const path of [file, request]) {
-    if (typeof path !== 'string' || !path.trim() || !path.isWellFormed() || /[\0\r\n]/.test(path)) fail()
-  }
-  if (/\.bru$/i.test(file) || !request.endsWith('.bru')) fail('Use a separate history file for .bru requests.')
-  return createHash('sha256').update(resolve(request)).digest('hex')
+function checkPath(path) {
+  if (typeof path !== 'string' || !path.trim() || !path.isWellFormed() || /[\0\r\n]/.test(path)) fail()
+}
+
+function digest(text) {
+  return createHash('sha256').update(text).digest('hex')
+}
+
+function requestId(path) {
+  checkPath(path)
+  if (!path.endsWith('.bru')) fail('Select a .bru request for response history.')
+  return digest(resolve(path))
 }
 
 // Allow only protocol metadata with known values. Custom fields, cookies,
@@ -72,10 +79,21 @@ function preview(entry) {
   if (!Array.isArray(checks) || checks.length > 4096) fail()
   const stream = entry.events !== undefined && headers.some(h => h.name === 'content-type' && h.value === 'text/event-stream')
     ? { events: streamEvents(entry.events) } : {}
-  return { status, method, elapsed, bytes, truncated, text, headers, ...stream, checks: Array.from(checks, check => {
+  const result = { status, method, elapsed, bytes, truncated, text, headers, ...stream, checks: Array.from(checks, check => {
     if (typeof check?.passed !== 'boolean') fail()
     return { passed: check.passed }
   }) }
+  if (entry.requestShape !== undefined) {
+    const { bodyType, headerCount } = entry.requestShape ?? {}
+    if (!bodyTypes.includes(bodyType) || !Number.isSafeInteger(headerCount) || headerCount < 0 || headerCount > 1048576) fail()
+    result.requestShape = { bodyType, headerCount }
+  }
+  if (entry.recordedAt !== undefined) {
+    // Epoch milliseconds, within the representable range of Date.
+    if (!Number.isSafeInteger(entry.recordedAt) || entry.recordedAt < 0 || entry.recordedAt > 8640000000000000) fail()
+    result.recordedAt = entry.recordedAt
+  }
+  return result
 }
 
 function read(file, writing) {
@@ -113,41 +131,33 @@ function parse(source) {
   return groups
 }
 
-function access(file, request, entries, append = false) {
+function access(file, writing, action) {
   try {
-    const id = requestId(file, request)
-    const original = read(file, entries !== undefined)
-    const groups = parse(original)
-    const saved = groups.find(group => group.id === id)?.entries || []
-    if (entries === undefined) return saved
-    if (append) entries = [...entries, ...saved]
-    const recent = Array.from(entries.slice(0, maxEntries), preview)
-    const next = groups.filter(group => group.id !== id)
-    if (recent.length) next.unshift({ id, entries: recent })
-    if (!recent.length && next.length === groups.length) return
-    // Evict the least recently saved request groups first.
-    const doc = { format, groups: [] }
-    const encoder = new TextEncoder()
-    let size = JSON.stringify(doc).length
-    for (const group of next.slice(0, maxGroups)) {
-      size += encoder.encode(JSON.stringify(group)).length + (doc.groups.length ? 1 : 0)
-      if (size > maxBytes) break
-      doc.groups.push(group)
+    checkPath(file)
+    if (/\.bru$/i.test(file)) fail('Use a separate history file for .bru requests.')
+    if (!writing) {
+      const source = read(file, false)
+      return action(parse(source), source)
     }
-    if (recent.length && !doc.groups.length) fail('Response history is too large.')
-    // A successful mkdir grants ownership of the temporary path, including
-    // when writing the file fails partway through. Never clear another lock.
+    // Acquire the writer lock before checking a selection or merging an
+    // append. A separate comparison catches edits made outside this store.
     const lock = file + '.nona-save'
     const temp = lock + '/previews'
     fs.mkdirSync(lock, { mode: 0o700 })
-    let moved = false
+    let cleanup = false
     try {
-      fs.writeFileSync(temp, encoder.encode(JSON.stringify(doc)), { flag: 'wx', mode: 0o600 })
-      if (read(file, true) !== original) fail('History changed. Reopen before saving.', 'BRU_CONFLICT')
+      const original = read(file, true)
+      const groups = action(parse(original), original)
+      if (groups === undefined) return
+      const bytes = new TextEncoder().encode(JSON.stringify({ format, groups }))
+      if (bytes.length > maxBytes) fail('Response history is too large.')
+      cleanup = true
+      fs.writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 })
+      if (read(file, true) !== original) conflict()
       fs.renameSync(temp, file)
-      moved = true
+      cleanup = false
     } finally {
-      if (!moved) {
+      if (cleanup) {
         try { fs.unlinkSync(temp) } catch (error) { if (error.code !== 'ENOENT') throw error }
       }
       fs.rmdirSync(lock)
@@ -160,14 +170,105 @@ function access(file, request, entries, append = false) {
 }
 
 export function loadHistory(historyPath, requestPath) {
-  return access(historyPath, requestPath)
+  const id = requestId(requestPath)
+  return access(historyPath, false, groups => groups.find(group => group.id === id)?.entries || [])
 }
 
-export function appendHistory(historyPath, requestPath, response) {
-  access(historyPath, requestPath, [response], true)
+function store(historyPath, requestPath, entries, append) {
+  const id = requestId(requestPath)
+  access(historyPath, true, groups => {
+    const saved = groups.find(group => group.id === id)?.entries || []
+    const recent = Array.from(entries.slice(0, maxEntries), preview)
+    // Do not assign today's date to an old v1 response during a bulk save.
+    const legacy = append ? [] : saved.filter(entry => entry.recordedAt === undefined).map(entry => JSON.stringify(entry))
+    const now = Date.now()
+    for (const entry of recent) {
+      if (entry.recordedAt !== undefined) continue
+      const match = legacy.indexOf(JSON.stringify(entry))
+      if (match >= 0) legacy.splice(match, 1)
+      else entry.recordedAt = now
+    }
+    if (append) recent.push(...saved.slice(0, maxEntries - recent.length))
+    const next = groups.filter(group => group.id !== id)
+    if (!recent.length) return saved.length ? next : undefined
+    next.unshift({ id, entries: recent })
+    // Only an insertion can evict old groups. Scoped deletion never does.
+    const kept = []
+    const encoder = new TextEncoder()
+    let size = JSON.stringify({ format, groups: [] }).length
+    for (const group of next.slice(0, maxGroups)) {
+      size += encoder.encode(JSON.stringify(group)).length + (kept.length ? 1 : 0)
+      if (size > maxBytes) break
+      kept.push(group)
+    }
+    if (!kept.length) fail('Response history is too large.')
+    return kept
+  })
+}
+
+export function appendHistory(historyPath, requestPath, response, draft) {
+  // Save only the shape of the editable request. The URL, auth, headers,
+  // file paths, scripts, variables and body are deliberately never copied.
+  if (draft !== undefined) {
+    if (!Array.isArray(draft?.headers)) fail()
+    const bodyType = draft.bodyType ?? (draft.body ? 'text' : 'none')
+    const headerCount = draft.headers.filter(row => row?.enabled === true).length
+    response = { ...response, requestShape: { bodyType, headerCount } }
+  }
+  store(historyPath, requestPath, [response], true)
 }
 
 export function saveHistory(historyPath, requestPath, entries) {
   if (!Array.isArray(entries)) fail()
-  access(historyPath, requestPath, entries)
+  store(historyPath, requestPath, entries, false)
+}
+
+function conflict() {
+  fail('History changed. Refresh before editing.', 'BRU_CONFLICT')
+}
+
+function scope(paths) {
+  if (!Array.isArray(paths)) fail()
+  const known = new Map()
+  for (const path of paths) {
+    const id = requestId(path)
+    if (!known.has(id)) known.set(id, path)
+  }
+  return known
+}
+
+export function listHistory(historyPath, paths) {
+  const known = scope(paths)
+  return access(historyPath, false, (groups, source) => {
+    const entries = []
+    for (const group of groups) {
+      const path = known.get(group.id)
+      if (!path) continue
+      group.entries.forEach((response, index) => entries.push({ path, index, response }))
+    }
+    // Keep group recency and within-group order for ties and legacy records.
+    entries.sort((a, b) => (b.response.recordedAt ?? -1) - (a.response.recordedAt ?? -1))
+    return { entries, revision: digest(source ?? '') }
+  })
+}
+
+export function removeHistory(historyPath, path, index, revision) {
+  const id = requestId(path)
+  if (!Number.isSafeInteger(index) || index < 0 || index >= maxEntries) fail()
+  access(historyPath, true, (groups, source) => {
+    if (revision !== digest(source ?? '')) conflict()
+    const group = groups.find(group => group.id === id)
+    if (!group || index >= group.entries.length) conflict()
+    group.entries.splice(index, 1)
+    return group.entries.length ? groups : groups.filter(row => row !== group)
+  })
+}
+
+export function clearHistory(historyPath, paths, revision) {
+  const known = scope(paths)
+  access(historyPath, true, (groups, source) => {
+    if (revision !== digest(source ?? '')) conflict()
+    const kept = groups.filter(group => !known.has(group.id))
+    if (kept.length !== groups.length) return kept
+  })
 }

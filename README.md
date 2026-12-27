@@ -120,6 +120,14 @@ For optional response history, use
 Choose **Save new replies** for the current request only if it is safe to
 keep response bodies in plain text. See the [storage limits](client/README.md#response-history).
 
+To review saved replies across a collection, start with
+`./native --collection ./examples --history "$HOME/.bruno-previews.json"`.
+Open **History**, search for text from a reply or select **Failures only**.
+Use **Open request** to return to the current editor without sending anything.
+The [GTK check](ci/journal.sh) exercises two windows writing to the same file.
+
+![Five saved replies from two requests in the native history browser](docs/collection-history.png)
+
 ## Build from source
 
 Use Node.js 26.9.0 for the build, npm and the published Linux x64 Nona 0.38.0

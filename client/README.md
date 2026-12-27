@@ -379,11 +379,30 @@ also revokes saving for a stream that's still open. **Stop saving** leaves exist
 entries intact. To erase this request's saved and in-memory previews, choose
 **Clear history** and **Confirm clear**. The collection runner never stores bodies.
 
+**History** lists saved HTTP and GraphQL replies for this file or for all
+known requests in the open collection. The newest replies appear first.
+Browse four entries at a time or use **Older** and **Newer** to step through
+the results. Search checks the request name, relative path, method, status,
+UTC time, body type and response text. **Failures only** includes HTTP
+errors and failed checks. Select **Checks** to inspect pass and fail flags.
+**Open request** returns to the current file or draft without sending it.
+The editor and its current values can differ from the original request.
+
+**Remove** asks before deleting the selected reply. **Clear all** includes
+entries outside the filter but only for known request paths in this window.
+Replies saved for another collection, moved or ignored files remain in the
+store. Replies sent with disk saving off stay in memory. If another window
+changes the file during confirmation, choose **Refresh** in History and
+review the list again. Refresh also updates the editor and turns saving off.
+No history management action modifies a `.bru` file.
+
 The [store](history.js) keeps up to five previews per request and up to 32
 request files within 2 MiB. It evicts the least recently saved groups first.
 An absolute path digest identifies each request. A new Linux file uses mode
 `0600`. Each preview includes the HTTP method, status, duration, byte count,
-truncation flag, assertion outcomes and selected content metadata. Saved
+truncation flag, assertion outcomes and selected content metadata. New
+entries record the completion time, request body type and number of enabled
+editor headers. Older entries without timestamps appear last. Saved
 event streams also include message data, names and arrival times. **Bodies
 are plain text and can contain credentials or other private data.** The store
 omits the request URL, request body and arbitrary headers.

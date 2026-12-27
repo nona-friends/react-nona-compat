@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case ${SCENARIO:-all} in
-  all|demo|network|collection|graphql|scripts|transfer|uploads|events|websocket|socket-tls|grpc|grpc-tls) ;;
+  all|demo|network|collection|journal|graphql|scripts|transfer|uploads|events|websocket|socket-tls|grpc|grpc-tls) ;;
   *) echo 'Unknown GTK scenario' >&2; exit 2 ;;
 esac
 log=out/receipts
@@ -15,6 +15,7 @@ fi
 
 tmp=$(mktemp -d "$PWD/out/session.XXXXXXXX")
 pid=''
+journal_owner=''
 fixture=''
 graph=''
 script_service=''
@@ -44,7 +45,7 @@ cleanup() {
     if [[ -n "$grpc_service" ]]; then tail -30 "$log/grpc-server.log" || true; fi
     if [[ -n "$tls_service" ]]; then tail -30 "$log/socket-tls-server.log" || true; fi
   fi
-  for process in "$pid" "$grpc_tls_service" "$grpc_service" "$tls_service" "$socket_service" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
+  for process in "$pid" "$journal_owner" "$grpc_tls_service" "$grpc_service" "$tls_service" "$socket_service" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
     if [[ -n "$process" ]]; then
       kill "$process" 2>/dev/null || true
       wait "$process" 2>/dev/null || true
@@ -135,12 +136,13 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == demo ]]; then
   close_app
   echo 'PASS GTK demo and clean exit'
 fi
-if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == network || ${SCENARIO:-all} == collection ]]; then
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == network || ${SCENARIO:-all} == collection || ${SCENARIO:-all} == journal ]]; then
   python3 -B -u ci/fixture.py "$tmp" >"$log/fixture.log" 2>&1 &
   fixture=$!
   timeout 15 bash -c 'until test -s "$1"; do kill -0 "$2" || exit 1; sleep .05; done' _ "$tmp/url" "$fixture"
-  if [[ ${SCENARIO:-all} != collection ]]; then source ci/network.sh; fi
-  if [[ ${SCENARIO:-all} != network ]]; then source ci/collection.sh; fi
+  if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == network ]]; then source ci/network.sh; fi
+  if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == collection ]]; then source ci/collection.sh; fi
+  if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == journal ]]; then source ci/journal.sh; fi
   [[ -z "$pid" ]]
   kill -0 "$fixture"
   echo 'PASS GTK network and clean exit'

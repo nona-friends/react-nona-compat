@@ -1,23 +1,22 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import Headers from './upstream/packages/bruno-app/src/components/ResponsePane/Timeline/TimelineItem/Common/Headers/index.js'
 import { checkEditorText, loadRequest, saveRequest } from './bru.js'
 import { scriptedExchange } from './scripts.js'
 import Scripts from './Scripts.jsx'
 import Transfer from './Transfer.jsx'
-import { displayText } from './http.js'
 import { revision } from './collection.js'
-import { appendHistory, loadHistory, saveHistory } from './history.js'
+import { appendHistory, clearHistory, listHistory, loadHistory } from './history.js'
 import Schema from './Schema.jsx'
 import { isRowBody } from './bodies.js'
 import { BodyEditor, BodySummary, BodyTypes } from './BodyEditor.jsx'
 import { useUploadApproval } from './BodyApproval.jsx'
-import EventStream from './EventStream.jsx'
+import Response from './Response.jsx'
+import HistoryBrowser from './HistoryBrowser.jsx'
+import { reconcileHistory } from './history-view.js'
 import SocketView, { emptySocket } from './SocketView.jsx'
 import GrpcView, { emptyGrpc } from './GrpcView.jsx'
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const emptyHeader = { name: '', value: '', enabled: true }
-const pageSize = 4
 
 export function fileError(error) {
   // Never surface raw filesystem errors, URLs or stack traces.
@@ -66,10 +65,9 @@ function useTransport(timeout, trace, historyPath, path, hidden) {
     }
   }, [hidden])
 
-  function persist(result) {
+  function persist(result, draft) {
     try {
-      if (result) appendHistory(historyPath, path, result)
-      else saveHistory(historyPath, path, [])
+      appendHistory(historyPath, path, result, draft)
       return true
     } catch (error) {
       setSaving(false)
@@ -77,14 +75,34 @@ function useTransport(timeout, trace, historyPath, path, hidden) {
       return false
     }
   }
-  function clear() {
-    if (!confirm) return setConfirm(true)
+  // The saved list can change while this editor stays mounted. Preserve
+  // replies sent with saving off, even when a saved preview is deleted.
+  function refresh() {
+    let saved = []
+    try {
+      saved = loadHistory(historyPath, path)
+      setHistoryError(undefined)
+    } catch (error) { setHistoryError(fileError(error)) }
+    const next = reconcileHistory(history, index, saved)
+    setSaving(false)
     setConfirm(false)
-    if (persist()) {
+    setHistory(next.entries)
+    setIndex(index < 0 && stream ? -1 : next.index)
+    setSerial(n => n + 1)
+    setStatus('Saved history updated')
+  }
+  function clear() {
+    try {
+      if (!confirm) return setConfirm(listHistory(historyPath, [path]).revision)
+      setConfirm(false)
+      clearHistory(historyPath, [path], confirm)
       setHistory([])
       setStream(null)
       setIndex(-1)
       setStatus('History cleared for this request')
+    } catch (error) {
+      setSaving(false)
+      setHistoryError(fileError(error))
     }
   }
 
@@ -126,11 +144,11 @@ function useTransport(timeout, trace, historyPath, path, hidden) {
       })
       if (active.current !== job) return
       setStream(null)
-      const next = [result, ...history.slice(0, 4)]
-      setHistory(next)
       // The opt-in applies only to new sends. Earlier session results stay
       // private even after the user enables persistence.
-      if (job.save) persist(result)
+      const completed = { ...result, recordedAt: Date.now() }
+      const saved = job.save && persist(completed, draft)
+      setHistory([saved ? completed : { ...completed, temporary: true }, ...history.slice(0, 4)])
       setIndex(0)
       setStatus('Ready')
     } catch (error) {
@@ -142,54 +160,11 @@ function useTransport(timeout, trace, historyPath, path, hidden) {
     }
   }
   return { send, cancel: () => stop('Cancelled'), status, history, index, setIndex, stream, serial,
-    saving, toggle: () => { setConfirm(false); setSaving(!saving) }, clear, confirm, historyError }
+    saving, toggle: () => { setConfirm(false); setSaving(!saving) }, clear, confirm, historyError, refresh }
 }
 
-function Response({ transport, hidden }) {
-  const { history, index, status, setIndex } = transport
-  const [details, setDetails] = useState(false)
-  const [first, setFirst] = useState(0)
-  const result = index < 0 ? transport.stream : history[index]
-  const total = result ? result.headers.length : 0
-  const page = first >= total ? 0 : first
-  const next = page + pageSize
-  const summary = result
-    ? 'HTTP ' + result.status + '   /   ' + result.method + '   /   ' +
-      (result.events ? 'SSE' : result.elapsed + ' ms') + '   /   ' + result.bytes + ' B' + (result.truncated ? ' (truncated)' : '') +
-      (result.checks.length ? '   /   checks ' + result.checks.filter(c => c.passed).length + ' of ' + result.checks.length : '')
-    : status
-  return (
-    <column>
-      <row>
-        <text>{summary}</text>
-        {!!result?.checks.length && <button width={98} onClick={() => setDetails(!details)}>
-          {details ? 'Response' : 'Checks'}
-        </button>}
-        <button width={90} disabled={status === 'Sending' || index + 1 >= history.length}
-          onClick={() => setIndex(index + 1)}>Older</button>
-        <button width={90} disabled={index < (transport.stream ? 0 : 1)} onClick={() => setIndex(index - 1)}>Newer</button>
-      </row>
-      {result && details ? <textarea readOnly aria-label="Checks" height={248}
-        value={displayText(result.checks.map((c, i) => (c.passed ? 'PASS  ' : 'FAIL  ') +
-          (c.name || 'Check ' + (i + 1))).join('\n')).text} /> : result?.events
-        ? <EventStream result={result} hidden={hidden} status={index < 0 ? status : 'Ready'} /> : result && (
-        <row>
-          <column>
-            <row>
-              <text>{total ? (page + 1) + ' - ' + Math.min(next, total) + ' of ' + total : 'No fields'}</text>
-              <button width={158} disabled={total <= pageSize}
-                onClick={() => setFirst(next >= total ? 0 : next)}>More headers</button>
-            </row>
-            <Headers headers={result.headers.slice(page, next)} variant="response" />
-          </column>
-          <textarea readOnly aria-label="Response body" height={248} value={result.text} />
-        </row>
-      )}
-    </column>
-  )
-}
-
-export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, chooseFile, onBusy, hidden, onStreamPath, streamElsewhere, socketCa, grpc }) {
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, historyChange, workspace, chooseFile, onBusy, hidden, onStreamPath, streamElsewhere, socketCa, grpc }) {
+  const [browsing, setBrowsing] = useState(false)
   const [transfer, setTransfer] = useState(false)
   const [changed, setChanged] = useState(false)
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
@@ -216,6 +191,11 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   }
   const [selected, setSelected] = useState(0)
   const transport = useTransport(timeout, trace, document.request && !trace && path ? historyPath : '', path, hidden)
+  const seen = useRef(historyChange)
+  useLayoutEffect(() => {
+    if (seen.current !== historyChange && historyChange?.paths.includes(path)) transport.refresh()
+    seen.current = historyChange
+  }, [historyChange])
   useLayoutEffect(() => { if (hidden) setEnabled(false) }, [hidden])
   useLayoutEffect(() => {
     if (onBusy) onBusy(transport.status === 'Sending')
@@ -229,6 +209,9 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     }
   }, [live, path, onStreamPath])
   const { request, note } = document
+  if (browsing) return <HistoryBrowser file={historyPath}
+    requests={[{ path, relative: process.getBuiltinModule('node:path').basename(path) }]}
+    onChange={transport.refresh} back={() => setBrowsing(false)} />
   if (prompt) return prompt
   if (transfer) return <Transfer workspace={workspace} dirty={changed} back={() => setTransfer(false)} />
   if (!request) return <text>{note}</text>
@@ -333,6 +316,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         <text>{note}</text>
         {!path && <button width={90} disabled={busy} onClick={() => switchMode('grpc')}>gRPC</button>}
         {!path && <button width={128} disabled={busy} onClick={() => switchMode('ws')}>WebSocket</button>}
+        {!!historyPath && !entry && <button width={96} disabled={busy} onClick={() => setBrowsing(true)}>History</button>}
         {workspace && <button width={132} disabled={busy} onClick={() => setTransfer(true)}>Collections</button>}
         <button width={110} disabled={busy} onClick={() => setScripts(true)}>Scripts</button>
         {path && <button width={104} onClick={save}>Save</button>}
