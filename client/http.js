@@ -1,5 +1,6 @@
 import { graphqlBody } from './graphql.js'
 import { isRowBody, prepareBody } from './bodies.js'
+import { isEventStream, readEventStream } from './sse.js'
 
 const previewLimit = 32768
 const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
@@ -101,10 +102,9 @@ export async function fetchResponse(request, signal, approveUpload) {
   return fetch(url, { method, headers, body, signal, redirect: 'manual' })
 }
 
-export async function exchange(request, signal, trace, approveUpload) {
+export async function exchange(request, signal, trace, approveUpload, onStream) {
   const start = Date.now()
   const response = await fetchResponse(request, signal, approveUpload)
-  const preview = await readPreview(response.body)
   const fields = []
   response.headers.forEach((value, name) => {
     fields.push({
@@ -112,8 +112,14 @@ export async function exchange(request, signal, trace, approveUpload) {
       value: trace && credentials.test(name) ? '[redacted]' : displayText(value).text
     })
   })
-  return {
-    status: response.status, headers: fields, elapsed: Date.now() - start,
-    method: request.method, ...preview
+  const meta = { status: response.status, headers: fields, method: request.method }
+  if (isEventStream(response)) {
+    const preview = await readEventStream(response, {
+      start, signal, limit: previewLimit, displayText,
+      onUpdate: onStream && (partial => onStream({ ...meta, ...partial }))
+    })
+    return { ...meta, ...preview }
   }
+  const preview = await readPreview(response.body)
+  return { ...meta, elapsed: Date.now() - start, ...preview }
 }

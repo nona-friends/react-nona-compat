@@ -46,6 +46,15 @@ try {
     checks: [{ passed: true }, { passed: false }]
   }])
   assert.equal(response.headers.length, 7)
+  const stream = { ...response, headers: [{ name: 'Content-Type', value: 'text/event-stream; private=secret' }],
+    events: [{ event: 'item', data: 'Код', elapsed: 12, other: 'secret' }] }
+  saveHistory(file, second, [stream])
+  assert.deepEqual(loadHistory(file, second)[0].events, [{ data: 'Код', elapsed: 12, event: 'item' }])
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /secret/)
+  rejects(() => saveHistory(file, second, [{ ...stream, events: [{ data: 'bad\0value', elapsed: 0 }] }]))
+  rejects(() => saveHistory(file, second, [{ ...stream, events: Array(257).fill(stream.events[0]) }]))
+  rejects(() => saveHistory(file, second, [{ ...stream, events: [{ data: 'x'.repeat(65536), elapsed: 1 }] }]))
+  saveHistory(file, second, [])
   assert.deepEqual(loadHistory(file, second), [])
   saveHistory(file, second, [{ ...response, text: 'Other', status: 422 }])
   saveHistory(file, first, Array.from({ length: 7 }, (_, i) => ({ ...response, text: String(i) })))

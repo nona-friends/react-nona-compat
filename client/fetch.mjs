@@ -4,7 +4,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
 const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
 const target = new URL('./upstream/', import.meta.url)
+const sseParser = 'packages/bruno-electron/src/utils/sse-event-parser.js'
 const files = {
+  [sseParser]: 'a3279d410be805c1d5f9000a2c6a0235feb35960a3a230ae000716350dcf0405',
   'packages/bruno-tests/collection/echo/echo xml raw.bru': '9356b219a838b78afa6000ede915e78d6dd0c0b0a76c693490471a139cb761b8',
   'packages/bruno-tests/collection/file-binary/binary-upload-octet-stream.bru': '7645c9f07196df912edc715c7d7e50e30e4b66f42bdf726698eff0d20b7b9eab',
   'packages/bruno-tests/collection/file.txt': 'ddf1d7c7f9889618e0066558caa2ab5d0a691ce4cb73fcdd6543e0e1d386d61f',
@@ -52,4 +54,9 @@ for (const [path, expected] of Object.entries(files)) {
   await mkdir(new URL('.', file), { recursive: true })
   await writeFile(file, bytes)
 }
+// The repository defaults to ESM. Keep the upstream parser byte-for-byte
+// intact and use the CommonJS extension for both Node and the native bundle.
+const parser = await readFile(new URL(sseParser, target))
+if (digest(parser) !== files[sseParser]) throw new Error('Bruno SSE parser changed after verification')
+await writeFile(new URL(sseParser.replace(/\.js$/, '.cjs'), target), parser)
 console.log('Verified Bruno ' + revision + ' (' + Object.keys(files).length + ' files)')

@@ -11,6 +11,14 @@ Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
 OpenCollection YAML, the remaining script APIs, OAuth and other protocols.
 
+For [server-sent events](client/README.md#server-sent-events), watch messages
+arrive, inspect JSON and raw data, and cancel or resend a live request.
+The [GTK test](ci/events.sh) keeps the HTTP response open until the first
+event appears. It checks socket closure, final events and saved previews
+after restarting the native client.
+
+![Bruno inspecting a named JSON event while the stream is open](docs/events.png)
+
 Choose [Body types](client/README.md#forms-and-file-uploads) to send XML,
 SPARQL, URL-encoded fields, a binary file or multipart data. The editor and
 runner ask before reading local files. The [upload check](ci/uploads.sh)

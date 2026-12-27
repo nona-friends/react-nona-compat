@@ -54,7 +54,7 @@ function validateRuntime(output) {
 }
 
 export async function scriptedExchange(draft, {
-  environment = null, entry, signal, trace = false, enabled = false, runtime = new Map(), executable, approveUpload
+  environment = null, entry, signal, trace = false, enabled = false, runtime = new Map(), executable, approveUpload, onStream
 } = {}) {
   const variables = entry?.variables || []
   const scopes = [...(entry?.scripts || []), draft.scripts].filter(Boolean)
@@ -111,7 +111,7 @@ export async function scriptedExchange(draft, {
   if (trace && !traceAllowed(request)) throw failure('Trace requires a loopback URL and synthetic data without credentials.')
   if (signal?.aborted) throw failure()
   if (entry?.directory && isRowBody(request.bodyType)) request.collectionPath = entry.directory
-  result = await exchange(request, signal, trace, approveUpload)
+  result = await exchange(request, signal, trace, approveUpload, onStream)
   if (entry?.scriptFlow !== 'sequential') scopes.reverse()
   for (const key of ['post', 'tests']) {
     if (key === 'tests') checks.push(...evaluateAssertions(draft.assertions || [], result))

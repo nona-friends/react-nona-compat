@@ -241,6 +241,35 @@ supplies the field descriptions, selection parser and query generator.
 The native program bundles GraphQL.js 16.11.0 for introspection and validation.
 Only the [test service](../ci/graphql.mjs) needs Node.js at run time.
 
+## Server-sent events
+
+Send an HTTP request to a server returning `Content-Type: text/event-stream`.
+Set `Accept: text/event-stream` if the server needs it. Use **Events** to
+see new messages as they arrive. A named event shows its type in brackets.
+**Previous event** and **Next event** hold the selected message. **Latest**
+follows the stream again. The clock shows total elapsed time and each
+message shows its arrival time relative to the start of the exchange.
+
+The viewer indents JSON objects and arrays without changing number literals
+or removing duplicate keys. Choose **Raw** for the original message and
+**JSON** to indent it again. Plain text, deeply nested JSON and oversized
+formatted messages stay in plain text. **Raw stream** shows the wire text,
+including comments and field names. **Headers** shows the response headers.
+Completed requests pass the wire text to assertions and scripts.
+
+While streaming, you can inspect another file in the collection. Choose
+**Return to stream** to resume viewing. One live reader owns the collection
+until completion or cancellation. Switching away before response headers
+arrive cancels a pending request. **Resend** closes the old connection and
+starts a new request. **Cancel** keeps the partial view only in memory.
+
+Only identity encoding is supported. The reader stops at 32 KiB or 256
+events and marks the preview truncated. The normal request timeout applies.
+A real end of response flushes a final unterminated message. Cancellation
+and size limits discard any unfinished message. The [GTK test](../ci/events.sh)
+checks incremental display, connection closure and private history after
+a restart against a [chunked HTTP service](../ci/events.py).
+
 ## Response history
 
 Pass `--history "$HOME/.bruno-previews.json"` alongside `--request` or
@@ -249,7 +278,8 @@ Use a private directory outside your collection or Git repository.
 This option cannot be combined with `--trace`.
 
 **Save new replies** starts saving subsequent completed responses. It resets
-when you leave the request or close the window. **Stop saving** leaves existing
+when you leave the request or close the window. Switching to another request
+also revokes saving for a stream that's still open. **Stop saving** leaves existing
 entries intact. To erase this request's saved and in-memory previews, choose
 **Clear history** and **Confirm clear**. The collection runner never stores bodies.
 
@@ -257,7 +287,8 @@ The [store](history.js) keeps up to five previews per request and up to 32
 request files within 2 MiB. It evicts the least recently saved groups first.
 An absolute path digest identifies each request. A new Linux file uses mode
 `0600`. Each preview includes the HTTP method, status, duration, byte count,
-truncation flag, assertion outcomes and selected content metadata. **Bodies
+truncation flag, assertion outcomes and selected content metadata. Saved
+event streams also include message data, names and arrival times. **Bodies
 are plain text and can contain credentials or other private data.** The store
 omits the request URL, request body and arbitrary headers.
 
@@ -296,7 +327,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the 25 files listed in the script to `client/upstream/` and checks
+downloads the 26 files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in
@@ -304,7 +335,9 @@ stay unmodified. The bundler reads the fixture as text, compiles upstream
 [MIT license](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/license.md)
 with copies of the bundle or executable.
 
-The live client uses Bruno's original response header component. Run
+The live client uses Bruno's original response header component and
+[event parser](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-electron/src/utils/sse-event-parser.js).
+The parser is bundled as CommonJS with Nona's built-in UTF-8 decoder. Run
 `./native --demo` to open the earlier offline example.
 
 1. Replace the first value with `nona:42`. Toggle **Headers** twice to

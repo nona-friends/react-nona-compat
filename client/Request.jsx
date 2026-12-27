@@ -11,6 +11,7 @@ import Schema from './Schema.jsx'
 import { isRowBody } from './bodies.js'
 import { BodyEditor, BodySummary, BodyTypes } from './BodyEditor.jsx'
 import { useUploadApproval } from './BodyApproval.jsx'
+import EventStream from './EventStream.jsx'
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const emptyHeader = { name: '', value: '', enabled: true }
@@ -41,7 +42,7 @@ function initial(path, entry) {
 
 // Only the active operation may publish a result. Invalidate it before
 // aborting so a cancelled reader cannot replace a subsequent response.
-function useTransport(timeout, trace, historyPath, path) {
+function useTransport(timeout, trace, historyPath, path, hidden) {
   const active = useRef(null)
   const [status, setStatus] = useState('Ready')
   const [initial] = useState(() => {
@@ -49,10 +50,19 @@ function useTransport(timeout, trace, historyPath, path) {
     catch (error) { return { entries: [], error: fileError(error) } }
   })
   const [history, setHistory] = useState(initial.entries)
+  const [stream, setStream] = useState(null)
+  const [serial, setSerial] = useState(0)
   const [index, setIndex] = useState(initial.entries.length ? 0 : -1)
   const [historyError, setHistoryError] = useState(initial.error)
   const [saving, setSaving] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  useLayoutEffect(() => {
+    if (hidden) {
+      if (active.current) active.current.save = false
+      setSaving(false)
+      setConfirm(false)
+    }
+  }, [hidden])
 
   function persist(result) {
     try {
@@ -70,6 +80,7 @@ function useTransport(timeout, trace, historyPath, path) {
     setConfirm(false)
     if (persist()) {
       setHistory([])
+      setStream(null)
       setIndex(-1)
       setStatus('History cleared for this request')
     }
@@ -81,28 +92,43 @@ function useTransport(timeout, trace, historyPath, path) {
     active.current = null
     clearTimeout(job.timer)
     job.controller.abort()
-    if (message) setStatus(message)
+    if (message) {
+      setStream(last => last && { ...last, elapsed: Math.max(0, Date.now() - last.started) })
+      setStatus(message)
+    }
   }
   useLayoutEffect(() => () => stop(), [])
 
   async function send(draft, options) {
-    if (active.current) return
+    if (active.current) {
+      if (!stream) return
+      stop()
+    }
+    setSerial(n => n + 1)
+    setStream(null)
     setConfirm(false)
     setIndex(-1)
-    const job = { controller: new AbortController() }
+    const job = { controller: new AbortController(), save: saving }
     active.current = job
     setStatus('Sending')
     job.timer = setTimeout(() => {
       if (active.current === job) stop('Timed out')
     }, timeout)
     try {
-      const result = await scriptedExchange(draft, { ...options, signal: job.controller.signal, trace })
+      const result = await scriptedExchange(draft, { ...options, signal: job.controller.signal, trace,
+        onStream(preview) {
+          if (active.current !== job) return
+          job.started ??= Date.now() - preview.elapsed
+          setStream({ ...preview, checks: [], started: job.started })
+        }
+      })
       if (active.current !== job) return
+      setStream(null)
       const next = [result, ...history.slice(0, 4)]
       setHistory(next)
       // The opt-in applies only to new sends. Earlier session results stay
       // private even after the user enables persistence.
-      if (saving) persist(result)
+      if (job.save) persist(result)
       setIndex(0)
       setStatus('Ready')
     } catch (error) {
@@ -113,21 +139,21 @@ function useTransport(timeout, trace, historyPath, path) {
       if (active.current === job) active.current = null
     }
   }
-  return { send, cancel: () => stop('Cancelled'), status, history, index, setIndex,
+  return { send, cancel: () => stop('Cancelled'), status, history, index, setIndex, stream, serial,
     saving, toggle: () => { setConfirm(false); setSaving(!saving) }, clear, confirm, historyError }
 }
 
-function Response({ transport }) {
+function Response({ transport, hidden }) {
   const { history, index, status, setIndex } = transport
   const [details, setDetails] = useState(false)
   const [first, setFirst] = useState(0)
-  const result = history[index]
+  const result = index < 0 ? transport.stream : history[index]
   const total = result ? result.headers.length : 0
   const page = first >= total ? 0 : first
   const next = page + pageSize
   const summary = result
-    ? 'HTTP ' + result.status + '   /   ' + result.method + '   /   ' + result.elapsed +
-      ' ms   /   ' + result.bytes + ' B' + (result.truncated ? ' (truncated)' : '') +
+    ? 'HTTP ' + result.status + '   /   ' + result.method + '   /   ' +
+      (result.events ? 'SSE' : result.elapsed + ' ms') + '   /   ' + result.bytes + ' B' + (result.truncated ? ' (truncated)' : '') +
       (result.checks.length ? '   /   checks ' + result.checks.filter(c => c.passed).length + ' of ' + result.checks.length : '')
     : status
   return (
@@ -139,11 +165,12 @@ function Response({ transport }) {
         </button>}
         <button width={90} disabled={status === 'Sending' || index + 1 >= history.length}
           onClick={() => setIndex(index + 1)}>Older</button>
-        <button width={90} disabled={index < 1} onClick={() => setIndex(index - 1)}>Newer</button>
+        <button width={90} disabled={index < (transport.stream ? 0 : 1)} onClick={() => setIndex(index - 1)}>Newer</button>
       </row>
       {result && details ? <textarea readOnly aria-label="Checks" height={248}
         value={displayText(result.checks.map((c, i) => (c.passed ? 'PASS  ' : 'FAIL  ') +
-          (c.name || 'Check ' + (i + 1))).join('\n')).text} /> : result && (
+          (c.name || 'Check ' + (i + 1))).join('\n')).text} /> : result?.events
+        ? <EventStream result={result} hidden={hidden} status={index < 0 ? status : 'Ready'} /> : result && (
         <row>
           <column>
             <row>
@@ -160,7 +187,7 @@ function Response({ transport }) {
   )
 }
 
-export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, chooseFile, onBusy }) {
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, chooseFile, onBusy, hidden, onStreamPath, streamElsewhere }) {
   const [transfer, setTransfer] = useState(false)
   const [changed, setChanged] = useState(false)
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
@@ -180,11 +207,19 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     updateDocument(next)
   }
   const [selected, setSelected] = useState(0)
-  const transport = useTransport(timeout, trace, document.request && !trace && path ? historyPath : '', path)
+  const transport = useTransport(timeout, trace, document.request && !trace && path ? historyPath : '', path, hidden)
+  useLayoutEffect(() => { if (hidden) setEnabled(false) }, [hidden])
   useLayoutEffect(() => {
     if (onBusy) onBusy(transport.status === 'Sending')
     return () => { if (onBusy) onBusy(false) }
   }, [onBusy, transport.status])
+  const live = !!transport.stream && transport.status === 'Sending'
+  useLayoutEffect(() => {
+    if (live && onStreamPath) {
+      onStreamPath({ path, live: true })
+      return () => onStreamPath(previous => previous?.path === path ? { path, live: false } : previous)
+    }
+  }, [live, path, onStreamPath])
   const { request, note } = document
   if (prompt) return prompt
   if (transfer) return <Transfer workspace={workspace} dirty={changed} back={() => setTransfer(false)} />
@@ -195,6 +230,15 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   const documentType = bodyType === 'xml' || bodyType === 'sparql'
   const header = headers[selected] || emptyHeader
   const busy = transport.status === 'Sending'
+  function send() {
+    // A new exchange must earn retention by receiving event-stream
+    // headers. Navigating away during upload approval or before headers
+    // cancels the exchange just like any other HTTP request.
+    onStreamPath?.(previous => previous?.path === path ? null : previous)
+    transport.send(request, { entry, environment, enabled, runtime: runtime || localRuntime, approveUpload })
+  }
+  const responseKey = transport.serial + '/' + (transport.index < 0 ? '0' :
+    (transport.stream ? 'history-' : '') + transport.index)
 
   function edit(patch) {
     setChanged(true)
@@ -281,8 +325,8 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         })}>{method}</button>
         <text width={42}>URL</text>
         <input aria-label="URL" value={request.url} onChange={onText(url => edit({ url }))} />
-        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request,
-          { entry, environment, enabled, runtime: runtime || localRuntime, approveUpload })}>
+        {live && <button width={105} onClick={send}>Resend</button>}
+        <button width={105} disabled={!busy && streamElsewhere} onClick={busy ? transport.cancel : send}>
           {busy ? 'Cancel' : 'Send'}
         </button>
       </row>
@@ -356,7 +400,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
           {transport.confirm ? 'Confirm clear' : 'Clear history'}
         </button>
       </row>}
-      <Response key={transport.index} transport={transport} />
+      <Response key={responseKey} transport={transport} hidden={hidden} />
     </column>
   )
 }

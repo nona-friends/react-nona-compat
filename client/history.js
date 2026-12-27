@@ -33,7 +33,7 @@ function safeHeaders(fields) {
     if (name === 'content-type') {
       value = value.split(';', 1)[0].trim()
       if (!['application/json', 'application/problem+json', 'application/xml',
-        'application/octet-stream', 'text/plain', 'text/html', 'text/xml', 'text/csv'].includes(value)) continue
+        'application/octet-stream', 'text/plain', 'text/html', 'text/xml', 'text/csv', 'text/event-stream'].includes(value)) continue
     } else if (name === 'content-length') {
       if (!/^\d{1,20}$/.test(value)) continue
     } else if (name === 'content-encoding') {
@@ -42,6 +42,21 @@ function safeHeaders(fields) {
     kept.set(name, { name, value })
   }
   return Array.from(kept.values())
+}
+
+function streamEvents(events) {
+  if (!Array.isArray(events) || events.length > 256) fail()
+  let size = 0
+  return events.map(item => {
+    const valid = text => typeof text === 'string' && text.length <= 65535 && !text.includes('\0') && text.isWellFormed()
+    if (!valid(item?.data) || (item.event !== undefined && !valid(item.event)) ||
+        !Number.isSafeInteger(item.elapsed) || item.elapsed < 0) fail()
+    size += item.data.length + (item.event?.length || 0)
+    if (size > 65536) fail()
+    const event = { data: item.data, elapsed: item.elapsed }
+    if (item.event) event.event = item.event
+    return event
+  })
 }
 
 function preview(entry) {
@@ -55,7 +70,9 @@ function preview(entry) {
   const headers = safeHeaders(entry.headers)
   const checks = entry.checks ?? []
   if (!Array.isArray(checks) || checks.length > 4096) fail()
-  return { status, method, elapsed, bytes, truncated, text, headers, checks: Array.from(checks, check => {
+  const stream = entry.events !== undefined && headers.some(h => h.name === 'content-type' && h.value === 'text/event-stream')
+    ? { events: streamEvents(entry.events) } : {}
+  return { status, method, elapsed, bytes, truncated, text, headers, ...stream, checks: Array.from(checks, check => {
     if (typeof check?.passed !== 'boolean') fail()
     return { passed: check.passed }
   }) }

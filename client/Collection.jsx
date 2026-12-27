@@ -91,6 +91,9 @@ function Variables({ environment, onClose, onSave }) {
 export default function Collection({ directory, preferred, timeout, trace, historyPath, workspace }) {
   const [transfer, setTransfer] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Retain the last event reader across request switches. A single live
+  // exchange owns the collection's mutable script context at a time.
+  const [stream, setStream] = useState(null)
   const [loaded] = useState(() => open(directory, preferred))
   const [environment, setEnvironment] = useState(loaded.environment)
   const [envIndex, setEnvIndex] = useState(() => loaded.collection?.environments.findIndex(v => v.name === preferred) ?? -1)
@@ -137,10 +140,10 @@ export default function Collection({ directory, preferred, timeout, trace, histo
       <text heading>{shorten(name, 18)}</text>
       <text hint>Environment</text>
       <row>
-        <button width="fill" disabled={runner || editing || !environments.length} onClick={cycleEnvironment}>
+        <button width="fill" disabled={runner || editing || !!stream?.live || !environments.length} onClick={cycleEnvironment}>
           {environment ? shorten(environment.name, 16) : 'No environment'}
         </button>
-        <button width={60} disabled={runner || editing || !environment} onClick={() => setEditing(true)}>Edit</button>
+        <button width={60} disabled={runner || editing || !!stream?.live || !environment} onClick={() => setEditing(true)}>Edit</button>
       </row>
       <text hint>Find a request or folder</text>
       <input aria-label="Find request" value={query} disabled={runner}
@@ -156,9 +159,11 @@ export default function Collection({ directory, preferred, timeout, trace, histo
         </button>)}
       {active && <text hint>{shorten(active.relative, 28)}</text>}
       {!!skipped && <text hint>{skipped} skipped</text>}
-      <button width="fill" disabled={runner || editing || !matches.length}
+      {stream?.live && active?.path !== stream.path && <button width="fill"
+        onClick={() => activate(requests.find(item => item.path === stream.path))}>Return to stream</button>}
+      <button width="fill" disabled={runner || editing || !!stream?.live || !matches.length}
         onClick={() => { setNote(''); setRunner(true) }}>Collection runner</button>
-      <button width="fill" disabled={runner || editing || busy} onClick={() => setTransfer(true)}>Collections</button>
+      <button width="fill" disabled={runner || editing || busy || !!stream?.live} onClick={() => setTransfer(true)}>Collections</button>
     </column>
     <column>
       {!!note && <text>{note}</text>}
@@ -166,9 +171,13 @@ export default function Collection({ directory, preferred, timeout, trace, histo
         runtime={runtime} drafts={drafts} onClose={() => setRunner(false)} />
         : editing ? <Variables environment={environment} onClose={() => setEditing(false)}
         onSave={saved => { setEnvironment(saved); setEditing(false); setNote('Environment saved') }} />
-          : active ? <Request key={active.path} entry={active} path={active.path} drafts={drafts} runtime={runtime}
-          chooseFile={workspace?.chooseFile} environment={environment} timeout={timeout} trace={trace}
-          onSaved={saved} onBusy={setBusy} historyPath={historyPath} />
+          : active ? requests.filter(item => item === active || item.path === stream?.path).map(item =>
+            <column key={item.path} hidden={item !== active}>
+              <Request entry={item} path={item.path} drafts={drafts} runtime={runtime}
+                chooseFile={workspace?.chooseFile} environment={environment} timeout={timeout} trace={trace}
+                hidden={item !== active} onStreamPath={setStream} streamElsewhere={stream?.live && item.path !== stream.path}
+                onSaved={saved} onBusy={item === active ? setBusy : undefined} historyPath={historyPath} />
+            </column>)
           : <text>No requests in this collection.</text>}
     </column>
   </row>

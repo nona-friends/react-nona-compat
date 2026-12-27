@@ -9,6 +9,9 @@ await build({ entryPoints: ['client/sandbox.js'], bundle: true, format: 'iife',
   globalName: 'Bruno', footer: { js: 'Bruno.run;' }, outfile: 'out/sandbox.js' })
 
 for (const [entry, output] of [['probe.js', 'probe'], ['native.js', 'client']]) {
-  const result = await bundle(entry, 'out/' + output + '.js', { '@tabler/icons': './client/icons.jsx' })
+  const result = await bundle(entry, 'out/' + output + '.js', {
+    '@tabler/icons': './client/icons.jsx',
+    string_decoder: './client/string-decoder.js'
+  })
   await writeFile('out/' + output + '.json', JSON.stringify(result.metafile, null, 2))
 }
