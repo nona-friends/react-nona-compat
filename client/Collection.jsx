@@ -87,7 +87,7 @@ function Variables({ environment, onClose, onSave }) {
   </column>
 }
 
-export default function Collection({ directory, preferred, timeout, trace }) {
+export default function Collection({ directory, preferred, timeout, trace, historyPath }) {
   const [loaded] = useState(() => open(directory, preferred))
   const [environment, setEnvironment] = useState(loaded.environment)
   const [envIndex, setEnvIndex] = useState(() => loaded.collection?.environments.findIndex(v => v.name === preferred) ?? -1)
@@ -161,7 +161,7 @@ export default function Collection({ directory, preferred, timeout, trace }) {
         : editing ? <Variables environment={environment} onClose={() => setEditing(false)}
         onSave={saved => { setEnvironment(saved); setEditing(false); setNote('Environment saved') }} />
         : active ? <Request key={active.path} entry={active} path={active.path} drafts={drafts}
-          environment={environment} timeout={timeout} trace={trace} onSaved={saved} />
+          environment={environment} timeout={timeout} trace={trace} onSaved={saved} historyPath={historyPath} />
           : <text>No requests in this collection.</text>}
     </column>
   </row>

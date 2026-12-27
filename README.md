@@ -18,6 +18,8 @@ It passed on Ubuntu 24.04 in WSL 1 with GTK 4.14.5 and Nona 0.38.0.
 The [collection check](ci/collection.sh) also verifies request and environment
 edits across restarts, scope precedence, Basic and Bearer authentication,
 tag filtering, assertion failures, stopping a run and cancelling during a delay.
+It copies a [saved response preview](docs/restored.png) from a new GTK process
+and checks the private history file before and after clearing it.
 
 ## Earlier offline check
 
@@ -52,6 +54,11 @@ Use `./native --collection ./inventory --environment Local` for a collection,
 `./native --request ./example.bru` for a standalone request or
 `./native --demo` for the old offline inspector. Reserve `--trace` for
 synthetic local tests. Responses can contain sensitive data.
+
+For optional response history, use
+`./native --request ./example.bru --history "$HOME/.bruno-previews.json"`.
+Choose **Save new replies** for the current request only if it is safe to
+keep response bodies in plain text. See the [storage limits](client/README.md#response-history).
 
 ## Build from source
 

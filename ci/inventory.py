@@ -16,8 +16,9 @@ def check_auth(request, publish):
     if request.path not in expected or request.headers.get_all("Authorization") != [expected[request.path]]:
         publish("failed", "Unexpected authentication")
         return request.reply(401, "error", "denied")
-    request.reply(200, secrets.token_hex(4), "authorized")
-    publish(request.path[1:], "verified")
+    nonce = secrets.token_hex(4)
+    request.reply(200, nonce, "authorized")
+    publish(request.path[1:], nonce)
 
 
 def check_order(request, publish):

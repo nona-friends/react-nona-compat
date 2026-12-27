@@ -12,6 +12,8 @@ const collectionAt = args.indexOf('--collection')
 const directory = collectionAt < 0 ? '' : args[collectionAt + 1]
 const envAt = args.indexOf('--environment')
 const preferred = envAt < 0 ? '' : args[envAt + 1]
+const historyAt = args.indexOf('--history')
+const historyPath = historyAt < 0 ? '' : args[historyAt + 1]
 const timeoutAt = args.indexOf('--timeout')
 const timeout = timeoutAt === -1 ? 15000 : Number(args[timeoutAt + 1])
 if (requestAt !== -1 && (!path || path.startsWith('--') || demo)) {
@@ -24,17 +26,21 @@ if ((collectionAt >= 0 && (!directory || directory.startsWith('--') || demo || p
 if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300000) {
   throw new Error('--timeout expects 1 to 300000 milliseconds')
 }
+if (historyAt >= 0 && (!historyPath || historyPath.startsWith('--') || trace || !(directory || path))) {
+  throw new Error('--history <private-file> requires --request or --collection without --trace')
+}
 
 function Client() {
-  if (directory) return <Collection directory={directory} preferred={preferred} timeout={timeout} trace={trace} />
-  return <Request path={path} timeout={timeout} trace={trace} />
+  const options = { timeout, trace, historyPath }
+  if (directory) return <Collection directory={directory} preferred={preferred} {...options} />
+  return <Request path={path} {...options} />
 }
 
 mount(process.getBuiltinModule('nona:gui'), demo ? Demo : Client, {
   title: demo ? 'Bruno | Header inspector' : 'Bruno | HTTP client',
   width: demo ? 940 : directory ? 1190 : 970,
-  height: demo ? 620 : 740,
+  height: demo ? 620 : historyPath ? 788 : 740,
   minWidth: demo ? 780 : directory ? 1110 : 880,
-  minHeight: demo ? 600 : 700,
+  minHeight: demo ? 600 : historyPath ? 748 : 700,
   trace
 })

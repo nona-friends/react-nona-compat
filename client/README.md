@@ -82,7 +82,27 @@ unless an assertion fails. Transport errors and timeouts fail the request.
    separate messages. The default deadline is 15 seconds.
 5. If a file was opened, **Save** writes to that file. Sending uses the
    current draft even before saving. Closing discards unsaved changes.
-   Scratch requests and response history exist only in memory.
+   Scratch requests and the default response history exist only in memory.
+
+## Response history
+
+Pass `--history "$HOME/.bruno-previews.json"` alongside `--request` or
+`--collection` to reopen saved previews for the current request file.
+Use a private directory outside your collection or Git repository.
+This option cannot be combined with `--trace`.
+
+**Save new replies** starts saving subsequent completed responses. It resets
+when you leave the request or close the window. **Stop saving** leaves existing
+entries intact. To erase this request's saved and in-memory previews, choose
+**Clear history** and **Confirm clear**. The collection runner never stores bodies.
+
+The [store](history.js) keeps up to five previews per request and up to 32
+request files within 2 MiB. It evicts the least recently saved groups first.
+An absolute path digest identifies each request. A new Linux file uses mode
+`0600`. Each preview includes the HTTP method, status, duration, byte count,
+truncation flag, assertion outcomes and selected content metadata. **Bodies
+are plain text and can contain credentials or other private data.** The store
+omits the request URL, request body and arbitrary headers.
 
 ## File and transport limits
 

@@ -5,6 +5,7 @@ import { exchange, traceAllowed } from './http.js'
 import { resolveRequest } from './environment.js'
 import { evaluateAssertions } from './assertions.js'
 import { revision } from './collection.js'
+import { appendHistory, loadHistory, saveHistory } from './history.js'
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const emptyHeader = { name: '', value: '', enabled: true }
@@ -35,11 +36,39 @@ function initial(path, entry) {
 
 // Only the active operation may publish a result. Invalidate it before
 // aborting so a cancelled reader cannot replace a subsequent response.
-function useTransport(timeout, trace) {
+function useTransport(timeout, trace, historyPath, path) {
   const active = useRef(null)
   const [status, setStatus] = useState('Ready')
-  const [history, setHistory] = useState([])
-  const [index, setIndex] = useState(-1)
+  const [initial] = useState(() => {
+    try { return { entries: historyPath ? loadHistory(historyPath, path) : [] } }
+    catch (error) { return { entries: [], error: fileError(error) } }
+  })
+  const [history, setHistory] = useState(initial.entries)
+  const [index, setIndex] = useState(initial.entries.length ? 0 : -1)
+  const [historyError, setHistoryError] = useState(initial.error)
+  const [saving, setSaving] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+
+  function persist(result) {
+    try {
+      if (result) appendHistory(historyPath, path, result)
+      else saveHistory(historyPath, path, [])
+      return true
+    } catch (error) {
+      setSaving(false)
+      setHistoryError(fileError(error))
+      return false
+    }
+  }
+  function clear() {
+    if (!confirm) return setConfirm(true)
+    setConfirm(false)
+    if (persist()) {
+      setHistory([])
+      setIndex(-1)
+      setStatus('History cleared for this request')
+    }
+  }
 
   function stop(message) {
     const job = active.current
@@ -53,6 +82,7 @@ function useTransport(timeout, trace) {
 
   async function send(draft, environment, variables) {
     if (active.current) return
+    setConfirm(false)
     setIndex(-1)
     let request
     try {
@@ -76,7 +106,11 @@ function useTransport(timeout, trace) {
       const result = await exchange(request, job.controller.signal, trace)
       if (active.current !== job) return
       result.checks = evaluateAssertions(draft.assertions || [], result)
-      setHistory(previous => [result, ...previous.slice(0, 4)])
+      const next = [result, ...history.slice(0, 4)]
+      setHistory(next)
+      // The opt-in applies only to new sends. Earlier session results stay
+      // private even after the user enables persistence.
+      if (saving) persist(result)
       setIndex(0)
       setStatus('Ready')
     } catch {
@@ -86,7 +120,8 @@ function useTransport(timeout, trace) {
       if (active.current === job) active.current = null
     }
   }
-  return { send, cancel: () => stop('Cancelled'), status, history, index, setIndex }
+  return { send, cancel: () => stop('Cancelled'), status, history, index, setIndex,
+    saving, toggle: () => { setConfirm(false); setSaving(!saving) }, clear, confirm, historyError }
 }
 
 function Response({ transport }) {
@@ -126,7 +161,7 @@ function Response({ transport }) {
   )
 }
 
-export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, onSaved }) {
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, onSaved, historyPath }) {
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
   const [authPanel, setAuthPanel] = useState(false)
   function setDocument(next) {
@@ -137,7 +172,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     updateDocument(next)
   }
   const [selected, setSelected] = useState(0)
-  const transport = useTransport(timeout, trace)
+  const transport = useTransport(timeout, trace, document.request && !trace && path ? historyPath : '', path)
   const { request, note } = document
   if (!request) return <text>{note}</text>
   const { method, headers, bodyType, auth } = request
@@ -259,6 +294,17 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         </button>
       </row>
       <textarea aria-label="Body" height={96} value={request.body} onChange={onText(changeBody, true)} />
+      {!!historyPath && <row>
+        <text hint>{transport.historyError || (transport.saving
+          ? 'Saving response previews in plain text for this request.'
+          : 'Response bodies may contain secrets. Disk saves are off.')}</text>
+        <button width={166} disabled={busy || !!transport.historyError} onClick={transport.toggle}>
+          {transport.saving ? 'Stop saving' : 'Save new replies'}
+        </button>
+        <button width={136} disabled={busy || !transport.history.length || !!transport.historyError} onClick={transport.clear}>
+          {transport.confirm ? 'Confirm clear' : 'Clear history'}
+        </button>
+      </row>}
       <Response key={transport.index} transport={transport} />
     </column>
   )
