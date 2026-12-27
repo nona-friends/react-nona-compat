@@ -69,6 +69,7 @@ const app = mount({ Window, Element }, App)
 assert(win.opened, 'Window never opened')
 const editor = visible().find(w => w.kind === 'entry')
 assert(editor, 'Missing editor')
+assert(editor.props.accessibleName === 'Header value', 'Missing native input name')
 check({
   expect: text => assert(view().includes(text), 'Missing ' + text + ' in ' + view()),
   missing: text => assert(!view().includes(text), 'Unexpected ' + text + ' in ' + view()),

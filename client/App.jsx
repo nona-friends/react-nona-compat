@@ -58,7 +58,7 @@ export default function App() {
     <column>
       <text heading>Bruno   /   Request headers</text>
       <text>Editing {field.name} ({selected + 1} of {rows.length})</text>
-      <input value={field.value} onChange={change} />
+      <input aria-label="Header value" value={field.value} onChange={change} />
       <row>
         <button onClick={() => setSelected((selected + rows.length - 1) % rows.length)}>Previous</button>
         <button onClick={() => setSelected((selected + 1) % rows.length)}>Next</button>
