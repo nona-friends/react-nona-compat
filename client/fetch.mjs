@@ -1,0 +1,36 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+
+const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
+const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
+const target = new URL('./upstream/', import.meta.url)
+const files = {
+  'license.md': '8891070a847e5047bf77d38d88d7dfbab1beab41e37c802b9f5b23f2bbb9c7be',
+  'packages/bruno-app/src/components/ResponsePane/Timeline/TimelineItem/Common/Headers/index.js':
+    'e8a14df69eee7805b61867feddae52d71332c4125646601984f095a71a1e855c',
+  'packages/bruno-app/src/hooks/useExpandedRows/index.js':
+    '1f1cd4c689b97074a6cb008177f657a08b48cfc08af4bcf44896421af2a2f819',
+  'packages/bruno-app/src/utils/common/bulkKeyValueUtils.js':
+    'e5b2cf695da88743aad55731d93c6b894f7a3f1a9caa24eda8183fb8cc7e7f2e',
+  'packages/bruno-app/src/utils/timeline/index.js':
+    '18e94317f7f216b4bfd0451f5453270630a672e997e4b0afb535f6d70dd7bc04',
+  'e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru':
+    '4947c3d43fd258ad840294113f80ed79d8b7585a8763a48398a92424dcaeb3c3'
+}
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+for (const [path, expected] of Object.entries(files)) {
+  const file = new URL(path, target)
+  const cached = await readFile(file).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (cached && digest(cached) === expected) continue
+
+  const response = await fetch(base + path, { signal: AbortSignal.timeout(30000) })
+  if (!response.ok) throw new Error('Bruno HTTP ' + response.status + ' for ' + path)
+  const bytes = Buffer.from(await response.arrayBuffer())
+  if (digest(bytes) !== expected) throw new Error('Bruno SHA-256 mismatch for ' + path)
+  await mkdir(new URL('.', file), { recursive: true })
+  await writeFile(file, bytes)
+}
+console.log('Verified Bruno ' + revision + ' (' + Object.keys(files).length + ' files)')
