@@ -1,3 +1,5 @@
+import AuthFields, { authName, authHint } from './AuthFields.jsx'
+import { withInheritedAuth } from './collection.js'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { replyPage, rpc } from './grpc.js'
 
@@ -73,7 +75,7 @@ export default function GrpcView({ request, path, note, edit, save, onText, entr
   const [choosing, setChoosing] = useState(false)
   const active = useRef(null)
   const mounted = useRef(true)
-  const { messages, headers, auth } = request
+  const { messages, headers } = request
   const selected = messages[current]
   const header = headers[row] || blank
   const matches = methods.filter(m => m.path.toLowerCase().includes(filter.trim().toLowerCase()))
@@ -139,7 +141,7 @@ export default function GrpcView({ request, path, note, edit, save, onText, entr
     active.current = job
     setView({ ...idle, busy: true, status: list ? 'Discovering methods' : 'Calling' })
     try {
-      job.rpc = rpc(request, { list, environment, variables: entry?.variables, trace, timeout, message: current,
+      job.rpc = rpc(withInheritedAuth(request, entry), { list, environment, variables: entry?.variables, trace, timeout, message: current,
         schema: reflection ? '' : schema, imports: reflection ? '' : imports, ca: options?.ca,
         update(event) {
           if (active.current !== job) return
@@ -229,15 +231,10 @@ export default function GrpcView({ request, path, note, edit, save, onText, entr
       </row>
     </column> : <column>
       <row>
-        <text>{request.inherit ? 'Inherited · no parent credentials' : 'Credentials are stored in plain text or as variable references.'}</text>
-        <button disabled={blocked} onClick={cycleAuth}>{auth?.type === 'basic' ? 'Basic' : auth ? 'Bearer' : 'No auth'}</button>
+        <text>{authHint(request, entry)}</text>
+        <button disabled={blocked} onClick={cycleAuth}>{authName(request)}</button>
       </row>
-      {auth?.type === 'basic' ? <row>
-        <input disabled={blocked} aria-label="Username" value={auth.username} onChange={onText(username => edit({ auth: { ...auth, username } }))} />
-        <input disabled={blocked} type="password" aria-label="Password" value={auth.password}
-          onChange={onText(password => edit({ auth: { ...auth, password } }))} />
-      </row> : auth ? <input type="password" disabled={blocked} aria-label="Bearer token" value={auth.token}
-        onChange={onText(token => edit({ auth: { ...auth, token } }))} /> : <text hint>Uses enabled metadata fields only.</text>}
+      <AuthFields request={request} edit={edit} onText={onText} disabled={blocked} />
     </column>}
     <row>
       <text>{'Message   /   ' + (selected ? current + 1 : 0) + ' of ' + messages.length}</text>

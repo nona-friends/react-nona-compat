@@ -3,6 +3,8 @@ import { exchange, traceAllowed } from './http.js'
 import { evaluateAssertions } from './assertions.js'
 import { checkEditorText } from './bru.js'
 import { isRowBody } from './bodies.js'
+import { withInheritedAuth } from './scope-auth.js'
+import { applyApiKey, validateApiKey } from './auth.js'
 
 function failure(message = 'Script failed or exceeded its limits.') {
   const error = new Error(message)
@@ -57,6 +59,7 @@ export async function scriptedExchange(draft, {
   environment = null, entry, signal, trace = false, enabled = false, runtime = new Map(), executable, approveUpload, onStream
 } = {}) {
   const variables = entry?.variables || []
+  draft = withInheritedAuth(draft, entry)
   const scopes = [...(entry?.scripts || []), draft.scripts].filter(Boolean)
   const needed = scopes.some(scope => scope.pre || scope.post || scope.tests)
   if (needed && !enabled) throw failure('Enable scripts first. Review this request and its inherited scripts.')
@@ -73,9 +76,21 @@ export async function scriptedExchange(draft, {
     if (result?.truncated) throw failure()
     const { url, method, bodyType, body, headers } = request
     try {
+      const fields = rows(headers)
+      // Bruno prepares header keys before running the pre-request script.
+      // Keep the template until the script's own variables are available.
+      const headerKey = request.auth?.type === 'apikey' && request.auth.placement === 'header'
+        ? request.auth.key : undefined
+      if (key === 'pre' && headerKey !== undefined) {
+        validateApiKey(request.auth, headers, url, true)
+        fields.push([headerKey, request.auth.value])
+      }
+      const wire = result && request.auth?.type === 'apikey'
+        ? applyApiKey(request.auth, fields, url) : { headers: fields, url }
       const out = await invoke({
         sources, runtime: Array.from(current),
-        request: { url, method, bodyType, body, headers: Object.fromEntries(rows(headers)) },
+        request: { url: wire.url, method, bodyType, body, headerKey, authMode: request.auth?.type || 'none',
+          headers: Object.fromEntries(wire.headers) },
         response: result, environment: rows(environment?.variables),
         collection: rows(entry?.collectionVariables ?? variables.filter(v => !v.scope || v.scope === 'collection')),
         masked: (environment?.variables || []).filter(v => v.secret && v.enabled !== false).map(v => v.name),
@@ -93,7 +108,14 @@ export async function scriptedExchange(draft, {
         if (!Array.isArray(change.headers) || change.headers.length > 1024 ||
             (isRowBody(bodyType) && (change.bodyType !== bodyType || change.body !== body)) ||
             (change.bodyType === 'graphql') !== (bodyType === 'graphql')) throw failure()
-        request = { ...draft, url: change.url, method: change.method.toUpperCase(), body: change.body,
+        let auth = draft.auth
+        if (headerKey !== undefined) {
+          const index = change.headers.findIndex(([name]) => name === headerKey)
+          // Do not reinsert a deleted key. Replacements still go through
+          // the usual name, value and collision checks after expansion.
+          auth = index < 0 ? undefined : { ...auth, value: change.headers.splice(index, 1)[0][1] }
+        }
+        request = { ...draft, auth, url: change.url, method: change.method.toUpperCase(), body: change.body,
           bodyType: change.bodyType, headers: change.headers.map(([name, value]) => ({ name, value, enabled: true })) }
       }
       current = next
@@ -108,7 +130,7 @@ export async function scriptedExchange(draft, {
   }))
   request = resolveRequest({ ...request, variables: [...(draft.variables || []), ...extra] }, environment, variables)
   if (origin && new URL(request.url).origin !== origin) throw failure('Scripts cannot change the request origin.')
-  if (trace && !traceAllowed(request)) throw failure('Trace requires a loopback URL and synthetic data without credentials.')
+  if (trace && (draft.auth || !traceAllowed(request))) throw failure('Trace requires a loopback URL and synthetic data without credentials.')
   if (signal?.aborted) throw failure()
   if (entry?.directory && isRowBody(request.bodyType)) request.collectionPath = entry.directory
   result = await exchange(request, signal, trace, approveUpload, onStream)

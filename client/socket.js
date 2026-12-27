@@ -1,5 +1,6 @@
 import { Receiver, Sender } from 'ws'
 import { resolver } from './environment.js'
+import { applyApiKey } from './auth.js'
 import { traceAllowed, displayText } from './http.js'
 
 const { Buffer } = process.getBuiltinModule('node:buffer')
@@ -69,7 +70,16 @@ export function handshake(draft, environment, variables = [], trace = false) {
   if (trace && !traceAllowed({ url: address, auth, headers: fields })) {
     fail('Trace requires a loopback URL and synthetic data without credentials.')
   }
-  if (auth) {
+  if (auth?.type === 'apikey') {
+    const expanded = { ...auth, key: expand(auth.key), value: expand(auth.value) }
+    const wire = applyApiKey(expanded, Object.entries(headers), address)
+    if (expanded.placement === 'header') {
+      if (/^sec-websocket-/i.test(expanded.key) || /[^\x20-\x7e]/.test(expanded.value)) {
+        fail('Invalid or reserved WebSocket API key header.')
+      }
+      headers[expanded.key.toLowerCase()] = expanded.value
+    } else url = new URL(wire.url)
+  } else if (auth) {
     if (headers.authorization !== undefined) fail('Choose one authorization method.')
     if (auth.type === 'basic') {
       const username = expand(auth.username)

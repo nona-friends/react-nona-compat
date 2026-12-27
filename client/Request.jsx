@@ -3,7 +3,8 @@ import { checkEditorText, loadRequest, saveRequest } from './bru.js'
 import { scriptedExchange } from './scripts.js'
 import Scripts from './Scripts.jsx'
 import Transfer from './Transfer.jsx'
-import { revision } from './collection.js'
+import AuthFields, { authName, authHint, nextAuth } from './AuthFields.jsx'
+import { revision, withInheritedAuth } from './collection.js'
 import { appendHistory, clearHistory, listHistory, loadHistory } from './history.js'
 import Schema from './Schema.jsx'
 import { isRowBody } from './bodies.js'
@@ -31,7 +32,7 @@ function initial(path, entry) {
   }
   try {
     if (entry?.blockedReason) return { note: entry.blockedReason }
-    const request = loadRequest(path, { collection: !!entry })
+    const request = loadRequest(path, { inspect: true })
     if (entry && revision(request._source) !== entry.revision) {
       return { note: 'Request changed on disk. Reopen the collection.' }
     }
@@ -166,7 +167,7 @@ function useTransport(timeout, trace, historyPath, path, hidden) {
 export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, historyChange, workspace, chooseFile, onBusy, hidden, onStreamPath, streamElsewhere, socketCa, grpc }) {
   const [browsing, setBrowsing] = useState(false)
   const [transfer, setTransfer] = useState(false)
-  const [changed, setChanged] = useState(false)
+  const [changed, setChanged] = useState(!!drafts?.has(path))
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
   const scratch = useRef({})
   function switchMode(mode) {
@@ -177,12 +178,13 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   const [localRuntime] = useState(() => new Map())
   const [scripts, setScripts] = useState(false)
   const [enabled, setEnabled] = useState(false)
-  const [authPanel, setAuthPanel] = useState(false)
+  const [authPanel, setAuthPanel] = useState(!entry && !!document.request?.inherit)
   const [builder, setBuilder] = useState(false)
   const [vars, setVars] = useState(false)
   const [bodyPanel, setBodyPanel] = useState('')
   const { approveUpload, prompt } = useUploadApproval()
   function setDocument(next) {
+    if (next.note !== 'Saved' && document.authDrafts && !next.authDrafts) next.authDrafts = document.authDrafts
     if (drafts) {
       if (next.note === 'Saved') drafts.delete(path)
       else drafts.set(path, next)
@@ -217,6 +219,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   if (!request) return <text>{note}</text>
   const { method, headers, bodyType, auth } = request
   const graphql = bodyType === 'graphql'
+  const needsCollection = !entry && request.inherit && bodyType !== 'grpc' && bodyType !== 'ws'
   const rows = isRowBody(bodyType)
   const documentType = bodyType === 'xml' || bodyType === 'sparql'
   const header = headers[selected] || emptyHeader
@@ -263,7 +266,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   }
   function save() {
     try {
-      const saved = saveRequest(path, request, { collection: !!entry })
+      const saved = saveRequest(path, request, { inspect: true })
       setDocument({ request: saved, note: 'Saved' })
       setChanged(false)
       if (onSaved) onSaved(revision(saved._source), ['graphql', 'ws', 'grpc'].includes(saved.bodyType) ? saved.bodyType : 'http')
@@ -287,9 +290,14 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     edit({ bodyType: next })
   }
   function cycleAuth() {
-    if (!auth) edit({ auth: { type: 'basic', username: '', password: '' }, inherit: false })
-    else if (auth.type === 'basic') edit({ auth: { type: 'bearer', token: '' } })
-    else edit({ auth: undefined })
+    // Inactive modes only belong to this editor draft. Saving writes the
+    // selected mode and drops the rest, including their private fields.
+    const authDrafts = { ...document.authDrafts }
+    if (auth) authDrafts[auth.type] = auth
+    const next = nextAuth(request, entry)
+    if (next.auth && authDrafts[next.auth.type]) next.auth = authDrafts[next.auth.type]
+    setChanged(true)
+    setDocument({ request: { ...request, ...next }, authDrafts, note: path ? 'Unsaved changes' : 'Scratch request' })
   }
 
   if (bodyType === 'ws') return <SocketView request={request} path={path} note={note}
@@ -306,7 +314,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     chooseFile={chooseFile || workspace?.chooseFile} close={() => setBodyPanel('')} />
   if (scripts) return <Scripts request={request} entry={entry} onText={onText} edit={edit}
     enabled={enabled} toggle={() => setEnabled(!enabled)} back={() => setScripts(false)} />
-  if (builder) return <Schema key={environment?.path || ''} request={request} environment={environment} variables={entry?.variables}
+  if (builder) return <Schema key={environment?.path || ''} request={withInheritedAuth(request, entry)} environment={environment} variables={entry?.variables}
     timeout={timeout} trace={trace} close={() => setBuilder(false)}
     apply={patch => { edit(patch); setVars(false); setBuilder(false) }} />
   return (
@@ -328,32 +336,21 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         <text width={42}>URL</text>
         <input aria-label="URL" value={request.url} onChange={onText(url => edit({ url }))} />
         {live && <button width={105} onClick={send}>Resend</button>}
-        <button width={105} disabled={!busy && streamElsewhere} onClick={busy ? transport.cancel : send}>
+        <button width={105} disabled={!busy && (needsCollection || streamElsewhere)} onClick={busy ? transport.cancel : send}>
           {busy ? 'Cancel' : 'Send'}
         </button>
       </row>
       {authPanel ? <column>
         <row>
-          <text>Authentication   /   saved as plain text or variable references</text>
+          <text>{needsCollection ? 'Open the collection or choose local authentication to send.' : authHint(request, entry)}</text>
           <button width={130} onClick={() => setAuthPanel(false)}>Headers</button>
-          <button width={105} onClick={cycleAuth}>{auth?.type === 'basic' ? 'Basic' :
-            auth ? 'Bearer' : request.inherit ? 'Inherit' : 'No auth'}</button>
+          <button width={105} disabled={busy} onClick={cycleAuth}>{authName(request)}</button>
         </row>
-        <row>
-          {auth?.type === 'basic' ? <>
-            <text width={90}>Username</text>
-            <input aria-label="Username" value={auth.username} onChange={onText(username => edit({ auth: { ...auth, username } }))} />
-            <text width={90}>Password</text>
-            <input type="password" aria-label="Password" value={auth.password} onChange={onText(password => edit({ auth: { ...auth, password } }))} />
-          </> : auth ? <>
-            <text width={90}>Token</text>
-            <input type="password" aria-label="Bearer token" value={auth.token} onChange={onText(token => edit({ auth: { ...auth, token } }))} />
-          </> : <text>Choose Basic or Bearer to set the Authorization header.</text>}
-        </row>
+        <AuthFields request={request} edit={edit} onText={onText} disabled={busy} />
       </column> : <column>
       <row>
         <text>Request headers   /   {headers.length ? selected + 1 : 0} of {headers.length}</text>
-        <button width={117} onClick={() => setAuthPanel(true)}>{auth?.type === 'basic' ? 'Auth · Basic' : auth ? 'Auth · Bearer' : 'Auth'}</button>
+        <button width={117} onClick={() => setAuthPanel(true)}>{auth || request.inherit ? 'Auth · ' + authName(request) : 'Auth'}</button>
         <button width={106} disabled={!selected} onClick={() => setSelected(selected - 1)}>Previous</button>
         <button width={82} disabled={selected + 1 >= headers.length} onClick={() => setSelected(selected + 1)}>Next</button>
         <button width={78} onClick={add}>Add</button>
@@ -377,7 +374,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         <button width={124} disabled={busy} onClick={() => setBodyPanel('types')}>Body types</button>
         {rows ? <button width={130} disabled={busy} onClick={() => setBodyPanel('rows')}>Edit body</button>
           : graphql ? <>
-          <button width={124} disabled={busy} onClick={() => setBuilder(true)}>Schema</button>
+          <button width={124} disabled={busy || needsCollection} onClick={() => setBuilder(true)}>Schema</button>
           <button width={124} onClick={() => setVars(!vars)}>{vars ? 'Query' : 'Variables'}</button>
         </> : <button width={124} onClick={() => {
           setVars(false)

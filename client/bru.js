@@ -5,11 +5,11 @@ import { parseVariables, variablesText } from './graphql.js'
 import { bodyBlock, checkBodyRows, isRowBody, parseBodyRows, renderBodyRows } from './bodies.js'
 import { checkWebSocket, readWsMessage, readWsSettings, updateWebSocket } from './ws-file.js'
 import { checkGrpc, readGrpcMessage, updateGrpc } from './grpc-file.js'
+import { reservedHeaders, validateApiKey } from './auth.js'
 
 const fs = process.getBuiltinModule('node:fs')
 const methods = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options']
-const reserved = ['host', 'content-length', 'transfer-encoding', 'connection',
-  'keep-alive', 'proxy-connection', 'te', 'trailer', 'upgrade', 'expect']
+const authFields = { basic: ['username', 'password'], bearer: ['token'], apikey: ['key', 'value', 'placement'] }
 const maxBytes = 1024 * 1024
 const bodyModes = ['json', 'text', 'graphql', 'xml', 'sparql', 'formUrlEncoded', 'multipartForm', 'file']
 const bodyBlocks = bodyModes.map(bodyBlock)
@@ -122,6 +122,38 @@ function fields(lines, allowed) {
 // Never pass the interpolated copy to the file writer.
 const expression = /\{\{\s*[^{}\r\n]+?\s*\}\}/g
 
+export function validateAuth(auth, headers, url, template = false) {
+  if (typeof auth?.type !== 'string' || !Object.hasOwn(authFields, auth.type)) unsupported('Unsupported authentication type.')
+  const keys = authFields[auth.type]
+  if (Object.keys(auth).some(k => k !== 'type' && !keys.includes(k))) unsupported('Unexpected authentication field.')
+  if (auth.type === 'apikey') return validateApiKey(auth, headers, url, template)
+  for (const field of keys) {
+    const value = auth[field]
+    checkEditorText(value)
+    if (value.trim() !== value || value.startsWith("'''") || (!template && value.includes('{{'))) {
+      invalid('Invalid authentication field.')
+    }
+  }
+  if (auth.type === 'basic' && auth.username.includes(':')) invalid('A Basic username cannot contain a colon.')
+  if (auth.type === 'bearer' && (!auth.token || (!template && !/^[!-~]+$/.test(auth.token)))) invalid('Invalid bearer token.')
+  if (headers.some(h => h.enabled && h.name.toLowerCase() === 'authorization')) {
+    invalid('Use either the Authorization header or the authentication panel.')
+  }
+}
+
+// Requests, folders and collections use the same credential dictionaries.
+export function readAuthBlock(type, rows) {
+  if (typeof type !== 'string' || !Object.hasOwn(authFields, type)) unsupported('Unsupported authentication type.')
+  if (!Array.isArray(rows)) invalid('Missing authentication block.')
+  const auth = { type, ...fields(rows, authFields[type]) }
+  validateAuth(auth, [], '', true)
+  return auth
+}
+
+function authRows(auth) {
+  return ['auth:' + auth.type + ' {', ...authFields[auth.type].map(k => '  ' + k + ': ' + auth[k]), '}']
+}
+
 function check(request, template = false) {
   const { method, url, headers, body, bodyType, bodyRows, auth, graphqlVariables = '' } = request
   const socket = bodyType === 'ws'
@@ -161,7 +193,7 @@ function check(request, template = false) {
     }
     if (!grpc && seen.has(key) && !(socket && key === 'sec-websocket-protocol')) unsupported('Duplicate header names are unsupported.')
     seen.add(key)
-    if (reserved.includes(key) || (key === 'accept-encoding' && row.value !== 'identity')) {
+    if (reservedHeaders.includes(key) || (key === 'accept-encoding' && row.value !== 'identity')) {
       unsupported('This header is managed by the HTTP transport.')
     }
     if (row.value !== row.value.trim() || /[^\t\x20-\x7e\x80-\xff]/.test(row.value) ||
@@ -202,18 +234,14 @@ function check(request, template = false) {
     try { JSON.parse(body) } catch { invalid('Invalid JSON request body.') }
   }
   if (auth) {
-    if (!['basic', 'bearer'].includes(auth.type)) unsupported('Unsupported authentication type.')
-    for (const field of auth.type === 'basic' ? ['username', 'password'] : ['token']) {
-      const value = auth[field]
-      checkEditorText(value)
-      if (value.trim() !== value || value.startsWith("'''") || (!template && value.includes('{{'))) {
-        invalid('Invalid authentication field.')
-      }
-    }
-    if (auth.type === 'basic' && auth.username.includes(':')) invalid('A Basic username cannot contain a colon.')
-    if (!template && auth.type === 'bearer' && !/^[!-~]+$/.test(auth.token)) invalid('Invalid bearer token.')
-    if (headers.some(h => h.enabled && h.name.toLowerCase() === 'authorization')) {
-      invalid('Use either the Authorization header or the authentication panel.')
+    validateAuth(auth, headers, url, template)
+    if (auth.type === 'apikey' && auth.placement === 'header') {
+      const key = template ? auth.key.replace(expression, 'var') : auth.key
+      if (socket && /^sec-websocket-/i.test(key)) invalid('Reserved WebSocket API key header.')
+      if (grpc && (!/^[\w.-]+$/.test(key) || /^grpc-|^:|-bin$|^user-agent$/i.test(key))) invalid('Invalid API key metadata name.')
+      if ((grpc || socket) && /[^\x20-\x7e]/.test(auth.value)) invalid('Use printable ASCII for the API key header.')
+    } else if (grpc && auth.type === 'apikey') {
+      unsupported('Use a metadata header for a gRPC API key.')
     }
   }
 }
@@ -246,7 +274,7 @@ function parse(path, source, options) {
       : kind === 'metadata' ? 'headers'
       : bodyBlocks.includes(kind) ? 'body'
       : kind === 'body:graphql:vars' ? 'graphqlVars'
-      : ['auth:basic', 'auth:bearer'].includes(kind) ? 'auth' : kind
+      : kind.startsWith('auth:') && Object.hasOwn(authFields, kind.slice(5)) ? 'auth' : kind
     if (key === kind && !isScriptBlock(key) &&
         !['meta', 'headers', 'docs', 'params:query', 'vars:pre-request', 'assert', 'settings'].includes(key)) {
       unsupported('This request contains unsupported .bru blocks.')
@@ -299,15 +327,14 @@ function parse(path, source, options) {
     : ['url', 'body', 'auth'])
   if (messages && http.body !== undefined && http.body !== meta.type) invalid('Incorrect message body selector.')
   const authType = http.auth || 'none'
-  const inherited = authType === 'inherit' && (messages || options?.collection)
-  if (!inherited && !['none', 'basic', 'bearer'].includes(authType)) {
+  const inherited = authType === 'inherit' && (messages || options?.collection || options?.inspect)
+  if (!inherited && authType !== 'none' && !Object.hasOwn(authFields, authType)) {
     unsupported('Unsupported auth. Open the collection for inherited settings.')
   }
   let auth
-  if (authType === 'basic' || authType === 'bearer') {
+  if (Object.hasOwn(authFields, authType)) {
     if (blocks.auth?.kind !== 'auth:' + authType) invalid('The auth setting must match its block.')
-    const keys = authType === 'basic' ? ['username', 'password'] : ['token']
-    auth = { type: authType, ...fields(blocks.auth.rows, keys) }
+    auth = readAuthBlock(authType, blocks.auth.rows)
   } else if (blocks.auth) unsupported('Inactive auth blocks cannot be edited safely.')
   const headers = []
   for (const line of blocks.headers?.rows || []) {
@@ -440,9 +467,7 @@ function render(document, edits) {
     replace('request', rows.concat('  auth: ' + mode, '}'))
   }
   if (JSON.stringify(auth) !== JSON.stringify(request.auth)) {
-    replace('auth', !auth ? [] : ['auth:' + auth.type + ' {', ...(auth.type === 'basic'
-      ? ['  username: ' + auth.username, '  password: ' + auth.password]
-      : ['  token: ' + auth.token]), '}'])
+    replace('auth', auth ? authRows(auth) : [])
   }
   if (graphqlVariables !== (request.graphqlVariables ?? '') ||
       (bodyType !== 'graphql' && blocks.graphqlVars)) {
@@ -515,7 +540,16 @@ export function encodeBru(item, seq, root = false) {
   const data = req || item
   const blocks = []
   if (!root) blocks.push(metaRows(item, seq, req ? 'http' : null))
-  if (!req && item.inherit) blocks.push(['auth {', '  mode: inherit', '}'])
+  if (!req && (item.inherit || item.auth)) {
+    if (item.inherit && item.auth) invalid('Choose either inherited or local authentication.')
+    const mode = item.inherit ? 'inherit' : item.auth.type
+    if (item.auth) {
+      if (mode !== 'none') validateAuth(item.auth, [], '', true)
+      else if (Object.keys(item.auth).length !== 1) unsupported('Unexpected inactive authentication fields.')
+    }
+    blocks.push(['auth {', '  mode: ' + mode, '}'])
+    if (item.auth && mode !== 'none') blocks.push(authRows(item.auth))
+  }
   if (req) {
     // Use the same render path as the normal editor, then parse the result
     // before any files are created. The placeholder is never sent or saved.

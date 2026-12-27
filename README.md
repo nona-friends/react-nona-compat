@@ -5,6 +5,10 @@ native GTK window. It combines React 19.0.0, react-reconciler 0.31.0 and
 [Nona 0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0).
 Open a `bruno.json` collection, an existing `.bru` request or a blank editor.
 Select an environment, edit template variables and send real HTTP requests.
+Choose [authentication](client/README.md#authentication) per request or
+inherit Basic, Bearer or an API key from a folder or collection. The
+[GTK check](ci/auth.sh) verifies the actual header and query string at a
+private HTTP service, including an edited key after a restart.
 Open a GraphQL schema, build a nested operation with Bruno's original
 query builder and edit JSON variables. See [GraphQL](client/README.md#graphql).
 Run a selection by tag and inspect failed assertions. The

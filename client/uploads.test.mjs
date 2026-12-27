@@ -53,7 +53,8 @@ try {
     assert.deepEqual(snapshot(loadCollection(next).requests), snapshot(requests))
   }
   const [binary, form, mixed] = requests
-  const draft = loadRequest(binary.path)
+  const draft = loadRequest(binary.path, { collection: true })
+  assert.equal(draft.inherit, true)
   draft.url += '?private=hidden'
   const filename = join(collection, 'packet.dat')
   const bytes = Buffer.from([0, 255, 0, 128, 43])
@@ -86,10 +87,10 @@ try {
     return true
   })
   assert.deepEqual(sent.shift(), ['/Binary?private=hidden', 'application/x-test-bytes', bytes])
-  const data = loadRequest(form.path)
+  const data = loadRequest(form.path, { collection: true })
   await scriptedExchange(data, { entry: { ...form, variables: [{ name: 'city', value: 'Zürich' }] } })
   assert.deepEqual(sent.shift(), ['/Form', 'application/x-www-form-urlencoded', Buffer.from('name=a%2Bb&name=Z%C3%BCrich')])
-  const multi = loadRequest(mixed.path)
+  const multi = loadRequest(mixed.path, { collection: true })
   multi.headers.push({ name: 'Content-Type', value: 'multipart/form-data; boundary=bad', enabled: true })
   await assert.rejects(scriptedExchange(multi, { entry: mixed, approveUpload: () => true }), /boundary/)
   assert.deepEqual(sent, [])

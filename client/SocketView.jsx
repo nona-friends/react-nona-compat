@@ -1,3 +1,5 @@
+import AuthFields, { authName, authHint } from './AuthFields.jsx'
+import { withInheritedAuth } from './collection.js'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { connectSocket } from './socket.js'
 import { formatEvent } from './sse.js'
@@ -54,7 +56,7 @@ export default function SocketView({ request, path, note, edit, save, onText, en
   const [panel, setPanel] = useState('Headers')
   const [row, setRow] = useState(0)
   const [error, setError] = useState('')
-  const { messages, headers, auth, settings } = request
+  const { messages, headers, settings } = request
   const current = Math.max(0, messages.findIndex(m => m.selected))
   const item = messages[current]
   const header = headers[row] || blank
@@ -88,7 +90,7 @@ export default function SocketView({ request, path, note, edit, save, onText, en
     const job = {}
     active.current = job
     try {
-      job.client = connectSocket(request, { environment, variables: entry?.variables, timeout, trace, socketCa,
+      job.client = connectSocket(withInheritedAuth(request, entry), { environment, variables: entry?.variables, timeout, trace, socketCa,
         update(change) {
           if (active.current !== job) return
           if (change.state === 'closed') active.current = null
@@ -168,20 +170,10 @@ export default function SocketView({ request, path, note, edit, save, onText, en
       </row>
     </column> : panel === 'Auth' ? <column>
       <row>
-        <text>{request.inherit ? 'Inherited · no parent credentials' : 'Credentials are stored in plain text or as variable references.'}</text>
-        <button disabled={busy} onClick={cycleAuth}>{auth?.type === 'basic' ? 'Basic' : auth ? 'Bearer' : 'No auth'}</button>
+        <text>{authHint(request, entry)}</text>
+        <button disabled={busy} onClick={cycleAuth}>{authName(request)}</button>
       </row>
-      <row>
-        {auth?.type === 'basic' ? <>
-          <text width={100}>Username</text>
-          <input disabled={busy} aria-label="Username" value={auth.username}
-            onChange={onText(username => edit({ auth: { ...auth, username } }))} />
-          <text width={100}>Password</text>
-          <input disabled={busy} type="password" aria-label="Password" value={auth.password}
-            onChange={onText(password => edit({ auth: { ...auth, password } }))} />
-        </> : auth ? <input type="password" disabled={busy} aria-label="Bearer token" value={auth.token}
-          onChange={onText(token => edit({ auth: { ...auth, token } }))} /> : <text>Choose Basic or Bearer to sign the handshake.</text>}
-      </row>
+      <AuthFields request={request} edit={edit} onText={onText} disabled={busy} />
     </column> : <column>
       <row>
         <text width={234}>Connection timeout (ms)</text>

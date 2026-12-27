@@ -1,6 +1,7 @@
 import { graphqlBody } from './graphql.js'
 import { isRowBody, prepareBody } from './bodies.js'
 import { isEventStream, readEventStream } from './sse.js'
+import { applyApiKey } from './auth.js'
 
 const previewLimit = 32768
 export const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
@@ -8,8 +9,9 @@ export const credentials = /authorization|cookie|api[-_]?key|secret|token|passwo
 // The synthetic GTK harness can read response text. Keep that path confined
 // to loopback and never follow redirects with caller-supplied headers.
 export function traceAllowed(request) {
+  if (request.auth) return false
   const host = new URL(request.url).hostname
-  return !request.auth && ['localhost', '127.0.0.1', '[::1]'].includes(host) &&
+  return ['localhost', '127.0.0.1', '[::1]'].includes(host) &&
     !request.headers.some(h => h.enabled && credentials.test(h.name))
 }
 
@@ -62,18 +64,22 @@ function refuse(message) {
 }
 
 export async function fetchResponse(request, signal, approveUpload) {
-  const headers = request.headers.filter(h => h.enabled).map(h => [h.name, h.value])
+  let headers = request.headers.filter(h => h.enabled).map(h => [h.name, h.value])
+  let url = request.url
   const auth = request.auth
   if (auth?.type === 'basic') {
     const { Buffer } = process.getBuiltinModule('node:buffer')
     headers.push(['Authorization', 'Basic ' + Buffer.from(auth.username + ':' + auth.password, 'utf8').toString('base64')])
   } else if (auth?.type === 'bearer') {
     headers.push(['Authorization', 'Bearer ' + auth.token])
-  }
+  } else if (auth?.type === 'apikey') {
+    const target = applyApiKey(auth, headers, url)
+    headers = target.headers
+    url = target.url
+  } else if (auth) refuse('Unsupported authentication type.')
   const type = request.bodyType
   const contentType = headers.find(h => h[0].toLowerCase() === 'content-type')
   let body, mime
-  const url = request.url
   const method = request.method
   if (isRowBody(type) || type === 'xml' || type === 'sparql') {
     if (type === 'multipartForm' && contentType && !/^multipart\/form-data$/i.test(contentType[1])) {
@@ -103,6 +109,7 @@ export async function fetchResponse(request, signal, approveUpload) {
 }
 
 export async function exchange(request, signal, trace, approveUpload, onStream) {
+  if (trace && !traceAllowed(request)) refuse('Trace requires a loopback URL and synthetic data without credentials.')
   const start = Date.now()
   const response = await fetchResponse(request, signal, approveUpload)
   const fields = []

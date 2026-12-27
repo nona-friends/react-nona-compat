@@ -3,10 +3,19 @@ import { once } from 'node:events'
 import { WebSocketServer } from 'ws'
 import { connectSocket, handshake } from './socket.js'
 import { loadRequest } from './bru.js'
+import { withInheritedAuth } from './scope-auth.js'
 
 const row = (name, value) => ({ name, value, enabled: true })
 const sample = { url: 'ws://127.0.0.1:8080/demo', headers: [] }
 const invalid = { code: 'BRU_INVALID' }
+const key = { type: 'apikey', key: '{{field}}', value: '{{value}}', placement: 'header' }
+const inherited = withInheritedAuth({ ...sample, inherit: true }, { inheritedAuth: key })
+const keys = [row('field', 'X-Token'), row('value', 'a+b & c')]
+assert.equal(handshake(inherited, null, keys).options.headers['x-token'], 'a+b & c')
+assert.throws(() => handshake(inherited, null, keys, true), invalid)
+assert.throws(() => handshake(inherited, null, [row('field', 'Sec-WebSocket-Protocol'), keys[1]]), invalid)
+const queryKey = { ...inherited, url: sample.url + '?a=b', auth: { ...key, placement: 'queryparams' } }
+assert.equal(handshake(queryKey, null, keys).options.path, '/demo?a=b&X-Token=a%2Bb+%26+c')
 for (const url of ['http://localhost/', 'ws://u:p@localhost/', 'ws://localhost/#hash', 'ws://localhost/ a',
   'ws+unix:///tmp/path', 'ws://localhost:0', 'wss://localhost:000']) {
   assert.throws(() => handshake({ ...sample, url }), invalid)

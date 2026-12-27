@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case ${SCENARIO:-all} in
-  all|demo|network|collection|journal|graphql|scripts|transfer|uploads|events|websocket|socket-tls|grpc|grpc-tls) ;;
+  all|demo|network|collection|journal|auth|graphql|scripts|transfer|uploads|events|websocket|socket-tls|grpc|grpc-tls) ;;
   *) echo 'Unknown GTK scenario' >&2; exit 2 ;;
 esac
 log=out/receipts
@@ -16,6 +16,7 @@ fi
 tmp=$(mktemp -d "$PWD/out/session.XXXXXXXX")
 pid=''
 journal_owner=''
+auth_service=''
 fixture=''
 graph=''
 script_service=''
@@ -36,6 +37,7 @@ cleanup() {
     scrot -o "$log/failure.png" || true
     if [[ -n "$events" ]]; then tail -40 "$events" || true; fi
     if [[ -n "$fixture" ]]; then tail -30 "$log/fixture.log" || true; fi
+    if [[ -n "$auth_service" ]]; then tail -30 "$log/auth-server.log" || true; fi
     if [[ -n "$script_service" ]]; then tail -30 "$log/scripts-server.log" || true; fi
     if [[ -n "$transfer_service" ]]; then tail -30 "$log/transfer-server.log" || true; fi
     if [[ -n "$upload_service" ]]; then tail -30 "$log/uploads-server.log" || true; fi
@@ -45,7 +47,7 @@ cleanup() {
     if [[ -n "$grpc_service" ]]; then tail -30 "$log/grpc-server.log" || true; fi
     if [[ -n "$tls_service" ]]; then tail -30 "$log/socket-tls-server.log" || true; fi
   fi
-  for process in "$pid" "$journal_owner" "$grpc_tls_service" "$grpc_service" "$tls_service" "$socket_service" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
+  for process in "$pid" "$journal_owner" "$auth_service" "$grpc_tls_service" "$grpc_service" "$tls_service" "$socket_service" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
     if [[ -n "$process" ]]; then
       kill "$process" 2>/dev/null || true
       wait "$process" 2>/dev/null || true
@@ -173,4 +175,7 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == grpc ]]; then
 fi
 if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == grpc-tls ]]; then
   source ci/grpc-tls.sh
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == auth ]]; then
+  source ci/auth.sh
 fi

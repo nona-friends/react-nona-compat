@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, writeFileSync, mkdtempSync, mkdirSync, rmSyn
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { loadRequest } from './bru.js'
-import { loadCollection } from './collection.js'
+import { loadCollection, withInheritedAuth } from './collection.js'
 import { planImport, planExport, readCollectionFile } from './transfer.js'
 
 const fixture = new URL('./upstream/e2e/tests/import/postman/fixtures/postman-v21.json', import.meta.url)
@@ -47,7 +47,12 @@ try {
   assert.equal(new Set(requests.map(row => row.path)).size, 4)
   for (const row of requests.slice(2)) {
     assert.equal(row.name, duplicate.name)
-    assert.equal(loadRequest(row.path).query[0].enabled, false)
+    assert.throws(() => loadRequest(row.path), /Open the collection/)
+    const standalone = loadRequest(row.path, { inspect: true })
+    assert.throws(() => withInheritedAuth(standalone), /inherited authentication/)
+    const request = loadRequest(row.path, { collection: true })
+    assert.equal(request.inherit, true)
+    assert.equal(request.query[0].enabled, false)
     assert.equal(row.path, join(copy, row.relative))
   }
   assert.ok(!readdirSync(dir).includes('outside.bru'))
@@ -58,7 +63,8 @@ try {
   const ordered = planImport(JSON.stringify(mixed)).save(dir, 'Grouped')
   const listing = loadCollection(ordered)
   assert.deepEqual(listing.requests.map(r => r.name), ['Create User', 'Get Users', 'Create User'])
-  const stored = loadRequest(listing.requests[1].path)
+  const stored = loadRequest(listing.requests[1].path, { collection: true })
+  assert.equal(stored.inherit, true)
   assert.equal(stored.query.at(-1).name, key)
   assert.ok(stored._source.includes(String.raw`~"X: \"quoted\" {column}": off`))
   const orderedCopy = planExport(ordered, true).save(dir, 'ordered.json')
@@ -67,12 +73,48 @@ try {
   const brunoCopy = planExport(ordered, false).save(dir, 'ordered-bruno.json')
   for (const [name, file] of [['Mixed Postman', orderedCopy], ['Mixed Bruno', brunoCopy]]) {
     const copy = planImport(readCollectionFile(file)).save(dir, name)
-    const again = loadRequest(loadCollection(copy).requests[1].path)
+    const again = loadRequest(loadCollection(copy).requests[1].path, { collection: true })
+    assert.equal(again.inherit, true)
     assert.deepEqual(again.query, stored.query)
   }
   writeFileSync(join(ordered, 'Group', 'bruno.json'), '{"name":"Nested"}')
   assert.equal(loadCollection(ordered).requests.length, 2)
   assert.throws(() => planExport(ordered, false), /nested collection/)
+  const child = name => ({ name, request: { method: 'GET', url: 'https://example.org/path' } })
+  const authenticated = {
+    info: { ...source.info, name: 'Scoped API' },
+    auth: { type: 'apikey', apikey: [
+      { key: 'key', value: 'access' }, { key: 'value', value: '{{key}}' }, { key: 'in', value: 'query' }
+    ] },
+    item: [
+      { name: 'Team', auth: { type: 'bearer', bearer: [{ key: 'token', value: '{{team}}' }] }, item: [child('Nearest')] },
+      { name: 'Anonymous', auth: { type: 'noauth' }, item: [child('Stopped')] },
+      child('Via root')
+    ]
+  }
+  const initial = planImport(JSON.stringify(authenticated)).save(dir, 'Authenticated')
+  const copies = [initial]
+  for (const postman of [true, false]) {
+    const path = planExport(initial, postman).save(dir, 'auth-' + postman + '.json')
+    const json = readCollectionFile(path)
+    assert.equal(json.split('{{team}}').length, 2)
+    assert.equal(json.split('{{key}}').length, 2)
+    copies.push(planImport(json).save(dir, 'Authenticated copy ' + postman))
+  }
+  for (const folder of copies) {
+    const rows = loadCollection(folder).requests
+    assert.equal(rows.length, 3)
+    const effective = name => {
+      const entry = rows.find(row => row.name === name)
+      const request = loadRequest(entry.path, { collection: true })
+      assert.equal(request.inherit, true)
+      assert.equal(request.auth, undefined)
+      return withInheritedAuth(request, entry).auth
+    }
+    assert.deepEqual(effective('Via root'), { type: 'apikey', key: 'access', value: '{{key}}', placement: 'queryparams' })
+    assert.deepEqual(effective('Nearest'), { type: 'bearer', token: '{{team}}' })
+    assert.equal(effective('Stopped'), undefined)
+  }
   const tooMany = { info: source.info, item: Array(5001).fill({ name: 'Group', item: [] }) }
   assert.throws(() => planImport(JSON.stringify(tooMany)), /5,000 items/)
   let nested = [source.item[0]]

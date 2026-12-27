@@ -1,12 +1,13 @@
 // Postman Collection v2.0 / v2.1. See usebruno/bruno 67a5b48,
 // packages/bruno-converters/src/postman/{postman-to-bruno,bruno-to-postman}.js.
 // Only convert what the native editor can preserve. Never translate or run code.
-import { checkEditorText, validateRequest } from './bru.js'
+import { checkEditorText, validateAuth, validateRequest } from './bru.js'
 import { isRowBody } from './bodies.js'
+import { scopeCredentials } from './scope-auth.js'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
 const supported = /^https:\/\/schema\.(?:get)?postman\.com\/json\/collection\/v2\.[01]\.0\/collection\.json$/
-const authKeys = { basic: ['username', 'password'], bearer: ['token'] }
+const authKeys = { basic: ['username', 'password'], bearer: ['token'], apikey: ['key', 'value', 'in'] }
 
 function reject(message = 'Unsupported or incomplete Postman data.') {
   const error = new Error(message)
@@ -118,17 +119,23 @@ function headers(value) {
   })
 }
 
-// A missing/null auth inherits. Explicit noauth cancels inheritance. Materialize
-// the effective credentials on each request so a folder cannot change the wire.
-function authorization(auth, parent, unused) {
-  if (auth == null) return parent
+function checkedAuth(auth) {
+  scopeCredentials(auth)
+  for (const value of Object.values(auth)) template(value)
+  return auth
+}
+
+// Preserve the declaring scope, including unused credentials and explicit
+// noauth barriers. Postman represents inheritance by a missing or null auth.
+function authorization(auth, scope) {
+  if (auth == null) return scope === 'collection' ? {} : { inherit: true }
   const type = auth.type
   if (type === 'noauth') {
     fields(auth, ['type', 'noauth'])
     if (auth.noauth != null) reject()
-    return undefined
+    return scope === 'request' ? {} : { auth: { type: 'none' } }
   }
-  if (typeof type !== 'string' || !Object.hasOwn(authKeys, type)) reject('Only Basic, Bearer and noauth are supported.')
+  if (typeof type !== 'string' || !Object.hasOwn(authKeys, type)) reject('Unsupported Postman authentication.')
   fields(auth, ['type', type])
   const keys = authKeys[type]
   const result = { type }
@@ -136,17 +143,45 @@ function authorization(auth, parent, unused) {
   if (Array.isArray(values)) {
     for (const row of values) {
       const field = pair(row)
-      if (!field.enabled || !keys.includes(field.name) || Object.hasOwn(result, field.name)) reject()
+      if (!field.enabled || row.value == null || !keys.includes(field.name) || Object.hasOwn(result, field.name)) reject()
       result[field.name] = field.value
     }
   } else {
     fields(values, keys)
-    for (const key of keys) result[key] = scalar(values[key])
+    for (const key of keys) {
+      if (!Object.hasOwn(values, key)) continue
+      if (values[key] == null) reject()
+      result[key] = scalar(values[key])
+    }
   }
-  for (const key of keys) result[key] ??= ''
-  if (type === 'bearer' && !result.token) reject('Missing Postman bearer token.')
-  unused.add(result)
-  return result
+  if (type === 'apikey') {
+    // postman-to-bruno.js defaults an absent "in" to a header.
+    if (![undefined, 'header', 'query'].includes(result.in)) reject('Unsupported API key placement.')
+    result.placement = result.in === 'query' ? 'queryparams' : 'header'
+    delete result.in
+  }
+  return { auth: checkedAuth(result) }
+}
+
+function exportAuth(source, scope) {
+  const { auth, inherit } = source
+  if (inherit !== undefined && typeof inherit !== 'boolean') reject()
+  if (inherit && (auth || scope === 'collection')) reject()
+  if (auth == null) return scope === 'request' && !inherit ? { auth: { type: 'noauth' } } : {}
+  if (auth.type === 'none' && scope !== 'request') {
+    fields(auth, ['type'])
+    return { auth: { type: 'noauth' } }
+  }
+  const { type } = checkedAuth(auth)
+  const rows = authKeys[type].map(key => {
+    const value = key === 'in' ? (auth.placement === 'queryparams' ? 'query' : 'header') : auth[key]
+    return { key, value, type: 'string' }
+  })
+  return { auth: { type, [type]: rows } }
+}
+
+function effective(node, parent) {
+  return node.auth?.type === 'none' ? undefined : node.auth ?? parent
 }
 
 // Split before URL parsing can escape {{variables}}, normalize paths or lose
@@ -250,7 +285,7 @@ function bodyOf(body, headers) {
   return { bodyType: json ? 'json' : language === 'xml' ? 'xml' : 'text', body: text(body.raw).replace(/\r\n/g, '\n') }
 }
 
-function checked(request) {
+function checked(request, parent) {
   const result = validateRequest(request, true)
   splitUrl(result.url)
   template(result.url)
@@ -271,11 +306,7 @@ function checked(request) {
     checkEditorText(row.value)
     if (row.value.trim() !== row.value || row.value.startsWith("'''")) reject()
   }
-  if (result.auth) {
-    const keys = authKeys[result.auth.type]
-    fields(result.auth, ['type', ...keys])
-    for (const key of keys) template(result.auth[key])
-  }
+  if (result.inherit && parent) validateAuth(parent, result.headers, result.url, true)
   return result
 }
 
@@ -300,13 +331,13 @@ function docs(value) {
   return value?.docs ? { description: text(value.docs) } : {}
 }
 
-function exportRequest(source) {
+function exportRequest(source, parent) {
   if (source?.scripts || source?.assertions?.length || source?.variables?.length) {
     reject('Postman export cannot preserve request scripts, tests, assertions or variables.')
   }
   fields(source, ['name', 'path', '_source', 'method', 'url', 'headers', 'query', 'auth', 'inherit',
     'body', 'bodyType', 'bodyRows', 'graphqlVariables', 'docs', 'assertions', 'variables'])
-  const req = checked(source)
+  const req = checked(source, parent)
   const item = { method: req.method.toUpperCase(), url: exportUrl(req), ...docs(req),
     header: req.headers.map(h => ({ key: h.name, value: h.value, disabled: !h.enabled })) }
   if (req.bodyType === 'graphql') {
@@ -333,16 +364,11 @@ function exportRequest(source) {
   } else if (req.bodyType !== 'none') {
     item.body = { mode: 'raw', raw: req.body, options: { raw: { language: req.bodyType } } }
   }
-  if (req.auth) {
-    const { type } = req.auth
-    if (req.inherit || (type === 'bearer' && !req.auth.token)) reject('Invalid request authentication.')
-    item.auth = { type, [type]: authKeys[type].map(key => ({ key, value: req.auth[key], type: 'string' })) }
-  } else if (!req.inherit) item.auth = { type: 'noauth' }
-  return item
+  return { ...item, ...exportAuth(req, 'request') }
 }
 
 export function exportPostman(tree, { inRunnerOrder = false } = {}) {
-  function items(rows, depth) {
+  function items(rows, parent, depth) {
     if (depth > 32) reject('Bruno folders are nested too deeply.')
     const entries = list(rows).map((item, index) => {
       if (item?.scripts || item?.variables?.length || item?.tags?.length) {
@@ -353,11 +379,12 @@ export function exportPostman(tree, { inRunnerOrder = false } = {}) {
       if (!Number.isSafeInteger(seq) || seq < 1) reject('Invalid Bruno sequence.')
       const name = label(item?.name)
       if (item.items !== undefined) {
-        fields(item, [...common, 'items', 'docs', 'variables'])
-        return { seq, value: { name, ...docs(item), item: items(item.items, depth + 1) } }
+        fields(item, [...common, 'items', 'docs', 'variables', 'auth', 'inherit'])
+        return { seq, value: { name, ...docs(item), ...exportAuth(item, 'folder'),
+          item: items(item.items, effective(item, parent), depth + 1) } }
       }
       fields(item, [...common, 'request'])
-      const request = exportRequest(item.request)
+      const request = exportRequest(item.request, parent)
       if (request.method === 'OPTIONS' && request.body) reject('Postman would prune this OPTIONS body.')
       return { seq, value: { name, request } }
     })
@@ -369,10 +396,10 @@ export function exportPostman(tree, { inRunnerOrder = false } = {}) {
   if (tree?.scripts || tree?.tags?.length || (tree?.scriptFlow && tree.scriptFlow !== 'sandwich')) {
     reject('Postman export cannot preserve collection scripts, custom flow or tags.')
   }
-  fields(tree, ['name', 'docs', 'variables', 'items', 'tags', 'environments', 'scriptFlow'])
+  fields(tree, ['name', 'docs', 'variables', 'items', 'tags', 'environments', 'scriptFlow', 'auth'])
   if (list(tree.environments ?? []).length) reject('Postman collections cannot include environments.')
-  return { info: { name: label(tree.name), schema, ...docs(tree) },
-    variable: variables(tree.variables ?? [], false), item: items(tree.items, 0) }
+  return { info: { name: label(tree.name), schema, ...docs(tree) }, ...exportAuth(tree, 'collection'),
+    variable: variables(tree.variables ?? [], false), item: items(tree.items, effective(tree), 0) }
 }
 
 function common(node, allowed) {
@@ -391,7 +418,6 @@ export function importPostman(input) {
     reject('Expected a Postman v2.0 or v2.1 collection.')
   }
   common(input, ['info', 'item', 'auth', 'variable'])
-  const unused = new Set()
   function items(rows, parent, depth) {
     if (depth > 32) reject('Postman folders are nested too deeply.')
     return list(rows).map(item => {
@@ -399,8 +425,9 @@ export function importPostman(input) {
       if (item.item !== undefined) {
         common(item, ['name', 'id', 'item', 'description', 'auth', 'variable'])
         if (list(item.variable ?? []).length) reject('Folder variables are unsupported.')
-        return { name, ...description(item.description),
-          items: items(item.item, authorization(item.auth, parent, unused), depth + 1) }
+        const local = authorization(item.auth, 'folder')
+        return { name, ...description(item.description), ...local,
+          items: items(item.item, effective(local, parent), depth + 1) }
       }
       common(item, ['name', 'id', 'request', 'response', 'variable', 'description'])
       if (list(item.variable ?? []).length) reject('Request variables are unsupported.')
@@ -408,16 +435,13 @@ export function importPostman(input) {
       fields(src, ['url', 'method', 'header', 'description', 'auth', 'body'])
       if (item.description && src.description) reject('Duplicate Postman request documentation.')
       const method = text(src.method ?? 'GET').toUpperCase()
-      const auth = authorization(src.auth, parent, unused)
-      unused.delete(auth)
       const rows = headers(src.header)
       const request = checked({ name, method, ...urlOf(src.url), headers: rows, ...bodyOf(src.body, rows),
-        ...(auth ? { auth: { ...auth } } : {}), ...description(src.description || item.description) })
+        ...authorization(src.auth, 'request'), ...description(src.description || item.description) }, parent)
       return { name, request }
     })
   }
-  const result = { name: label(input.info.name), ...description(input.info.description),
-    variables: variables(input.variable ?? [], true), items: items(input.item, authorization(input.auth, null, unused), 0) }
-  if (unused.size) reject('Unused inherited credentials cannot be preserved.')
-  return result
+  const root = authorization(input.auth, 'collection')
+  return { name: label(input.info.name), ...description(input.info.description), ...root,
+    variables: variables(input.variable ?? [], true), items: items(input.item, effective(root), 0) }
 }

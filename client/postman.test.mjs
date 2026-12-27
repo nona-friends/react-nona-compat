@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { encodeBru } from './bru.js'
 import { resolveRequest } from './environment.js'
+import { withInheritedAuth } from './collection.js'
 import { exportPostman, importPostman } from './postman.js'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
@@ -74,7 +75,11 @@ const [page, graph] = tree.items[0].items
 assert.equal(tree.items[0].docs, 'Nested')
 assert.equal(page.request.docs, 'Request docs')
 assert.deepEqual(page.request.query, [{ name: 'unused', value: 'no', enabled: false }])
-const wire = req => resolveRequest(req, null, tree.variables)
+const wire = (req, inheritedAuth = tree.auth) => resolveRequest(withInheritedAuth(req, { inheritedAuth }), null, tree.variables)
+assert.equal(tree.items[0].inherit, true)
+assert.equal(page.request.inherit, true)
+assert.equal(page.request.auth, undefined)
+assert.equal(graph.request.inherit, undefined)
 const query = wire(page.request)
 assert.equal(query.url, 'http://127.0.0.1:4040/items?q=green%20tea&tag=a&tag=b&page=2&flag')
 assert.deepEqual(query.headers, [{ name: 'Accept', value: 'application/json', enabled: true }])
@@ -89,20 +94,50 @@ assert.match(encodeBru(graph, 2), /body:graphql:vars/)
 const legacy = tree.items[1].items[0].request
 assert.equal(legacy.body, 'first\nsecond')
 assert.equal(legacy.headers[0].value, 'a:b')
-assert.deepEqual(wire(legacy).auth, { type: 'basic', username: 'tester', password: 'local-fixture' })
+assert.deepEqual(wire(legacy, tree.items[1].auth).auth, { type: 'basic', username: 'tester', password: 'local-fixture' })
 assert.equal(tree.items[2].request.method, 'GET')
 const exported = exportPostman(tree)
 assert.deepEqual(exportPostman({ ...tree, environments: [], scriptFlow: 'sandwich' }), exported)
-assert.deepEqual(exported.item[1].item[0].request.auth.basic, [
+assert.deepEqual(exported.item[1].auth.basic, [
   { key: 'username', value: 'tester', type: 'string' }, { key: 'password', value: '{{key}}', type: 'string' }
 ])
 assert.equal(exported.item[0].item[0].request.url.query.at(-1).disabled, true)
 assert.equal(exported.item[0].item[0].request.header[1].disabled, true)
-assert.equal(exported.item[0].item[0].request.auth.bearer[0].value, '{{key}}')
+assert.equal(exported.auth.bearer[0].value, '{{key}}')
+assert.equal(exported.item[0].auth, undefined)
+assert.equal(exported.item[0].item[0].request.auth, undefined)
+assert.equal(exported.item[1].item[0].request.auth, undefined)
+assert.deepEqual(exported.item[0].item[1].request.auth, { type: 'noauth' })
 assert.deepEqual(exportPostman({ ...tree, items: tree.items.map((item, i) => ({ ...item, seq: 3 - i })) })
   .item.map(i => i.name), ['URL only', 'Legacy', 'Reports'])
 
 const first = data => data.item[0].item[0]
+const scoped = structuredClone(raw)
+scoped.auth = { type: 'apikey', apikey: [
+  { key: 'key', value: 'session', type: 'string' }, { key: 'value', value: '{{key}}', type: 'string' },
+  { key: 'in', value: 'query', type: 'string' }
+] }
+scoped.item[0].auth = { type: 'noauth' }
+scoped.item[1].auth = { type: 'apikey', apikey: { key: 'X-Team', value: 'team-key' } }
+scoped.item[0].item[1].request.auth = { type: 'apikey', apikey: { key: 'X-Local', value: 'only', in: 'header' } }
+const keys = roundTrip(scoped)
+assert.deepEqual(keys.auth, { type: 'apikey', key: 'session', value: '{{key}}', placement: 'queryparams' })
+assert.deepEqual(keys.items[0].auth, { type: 'none' })
+assert.equal(keys.items[0].items[0].request.inherit, true)
+assert.deepEqual(keys.items[1].auth, { type: 'apikey', key: 'X-Team', value: 'team-key', placement: 'header' })
+assert.equal(keys.items[1].items[0].request.inherit, true)
+assert.deepEqual(wire(keys.items[2].request, keys.auth).auth,
+  { type: 'apikey', key: 'session', value: 'local-fixture', placement: 'queryparams' })
+const keyExport = exportPostman(keys)
+assert.deepEqual(keyExport.auth, scoped.auth)
+assert.deepEqual(keyExport.item[0].auth, { type: 'noauth' })
+assert.equal(keyExport.item[1].auth.apikey[2].value, 'header')
+assert.equal(keyExport.item[0].item[1].request.auth.apikey[0].value, 'X-Local')
+assert.equal(keyExport.item[2].request.auth, undefined)
+
+// Unused credentials stay in their declaring scope and out of child requests.
+const unused = roundTrip({ info: raw.info, auth: raw.auth, item: [{ name: 'Empty', item: [] }] })
+assert.deepEqual(exportPostman(unused).auth, raw.auth)
 for (const mutate of [
   data => { data.info.schema = 'v3' },
   data => { data.event = [{ listen: 'test', script: { exec: ['never()'] } }] },
@@ -111,6 +146,13 @@ for (const mutate of [
   data => { first(data).response = [{ body: 'not preserved' }] },
   data => { first(data).request.auth = { type: 'noauth', bearer: [{ key: 'token', value: 'hidden' }] } },
   data => { first(data).request.auth = { type: 'apikey' } },
+  data => { data.item[1].auth.basic = { username: 'incomplete' } },
+  data => { data.auth = { type: 'apikey', apikey: { key: 'X-Key', value: 'test', in: 'body' } } },
+  data => { data.auth = { type: 'apikey', apikey: { key: 'X-Skip', value: 'test', in: 'header' } }
+    first(data).request.header[1].disabled = false },
+  data => { data.auth = { type: 'apikey', apikey: { key: 'page', value: 'test', in: 'query' } } },
+  data => { data.auth.bearer[0].disabled = true },
+  data => { data.auth.bearer.push({ key: 'token', value: 'duplicate' }) },
   data => { first(data).request.header = [{ key: 'Authorization', value: 'duplicate' }] },
   data => { first(data).request.url.raw = 'https://example.org/?unused=no' },
   data => { first(data).request.url.variable = [{ key: 'id', value: '1' }] },
@@ -135,6 +177,8 @@ for (const patch of [
   assert.throws(() => exportPostman({ ...tree, items: [item] }), rejected)
 }
 assert.throws(() => exportPostman({ ...tree, scripts: { pre: 'code' } }), rejected)
+assert.throws(() => exportPostman({ ...tree, auth: { type: 'none', token: 'hidden' } }), rejected)
+assert.throws(() => exportPostman({ ...tree, items: [{ ...tree.items[0], auth: tree.auth }] }), rejected)
 assert.throws(() => exportPostman({ ...tree, environments: [{ name: 'Skip' }] }), rejected)
 assert.throws(() => exportPostman({ ...tree, items: [{ ...page, tags: ['tag'] }] }), rejected)
 assert.throws(() => exportPostman({ ...tree, variables: [{ ...tree.variables[0], secret: true }] }), rejected)

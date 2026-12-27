@@ -97,13 +97,53 @@ for (const target of [local.items[0].items[0].request, local.environments[0]]) {
 }
 assert.deepEqual(exportBruno(local), wire)
 
-// Exercise the same writer and reader as the desktop for both wire samples.
+const parentKey = { mode: 'apikey', apikey: { key: 'X-Project', value: '{{token}}', placement: 'header' } }
+const request = (name, auth = { mode: 'inherit' }) => ({ type: 'http', name, seq: 1,
+  request: { method: 'GET', url: 'https://example.org/test', auth } })
+const protectedData = {
+  version: '1', name: 'Authenticated',
+  root: { request: { auth: parentKey } },
+  items: [
+    { name: 'Basic', type: 'folder', seq: 1,
+      root: { request: { auth: { mode: 'basic', basic: { username: 'demo', password: '{{secret}}' } } } },
+      items: [request('Nearest')] },
+    { name: 'No auth', type: 'folder', seq: 2, root: { request: { auth: { mode: 'none' } } },
+      items: [request('Stopped')] },
+    { name: 'Implicit', type: 'folder', seq: 3, items: [request('Via root')] },
+    { name: 'Explicit', type: 'folder', seq: 4, root: { request: { auth: { mode: 'inherit' } } },
+      items: [request('Via root')] },
+    request('Local', { mode: 'apikey', apikey: { key: 'project', value: 'demo', placement: 'queryparams' } })
+  ]
+}
+const protectedTree = importBruno(protectedData)
+assert.deepEqual(protectedTree.auth, { type: 'apikey', ...parentKey.apikey })
+assert.deepEqual(protectedTree.items[0].auth, { type: 'basic', username: 'demo', password: '{{secret}}' })
+assert.deepEqual(protectedTree.items[1].auth, { type: 'none' })
+assert.equal(protectedTree.items[2].auth, undefined)
+assert.equal(protectedTree.items[2].inherit, undefined)
+assert.equal(protectedTree.items[3].inherit, true)
+const authOutput = exportBruno(protectedTree)
+assert.deepEqual(authOutput.root.request.auth, parentKey)
+assert.equal(authOutput.items[2].root.request.auth, undefined)
+assert.equal(authOutput.items[3].root.request.auth.mode, 'inherit')
+assert.equal(authOutput.items[4].request.auth.apikey.placement, 'queryparams')
+assert.deepEqual(importBruno(authOutput), protectedTree)
+
+// Exercise the same writer and reader as the desktop for all wire samples.
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'nona-bruno-json-')))
 try {
-  for (const data of [source, detailed]) {
+  for (const data of [source, detailed, protectedData]) {
     const plan = planImport(JSON.stringify(data))
     assert.equal(plan.format, 'Bruno')
     const directory = plan.save(temp, plan.suggested)
+    if (data === protectedData) {
+      assert.match(readFileSync(join(directory, 'collection.bru'), 'utf8'), /mode: apikey[\s\S]+value: \{\{token\}\}/)
+      assert.match(readFileSync(join(directory, 'No auth', 'folder.bru'), 'utf8'), /mode: none/)
+      assert.doesNotMatch(readFileSync(join(directory, 'Implicit', 'folder.bru'), 'utf8'), /auth/)
+      const child = readFileSync(join(directory, 'Basic', 'Nearest.bru'), 'utf8')
+      assert.match(child, /auth: inherit/)
+      assert.doesNotMatch(child, /password|secret|token/)
+    }
     const output = planExport(directory, false)
     const file = output.save(temp, output.suggested)
     const saved = JSON.parse(readFileSync(file, 'utf8'))
@@ -123,6 +163,10 @@ for (const change of [
   data => { data.brunoConfig.proxy.enabled = true },
   data => { data.brunoConfig.scripts = { moduleWhitelist: ['crypto'] } },
   data => { data.root = { request: { headers: [row('X-Unsupported', '1')] } } },
+  data => { data.root = { request: { auth: { mode: 'inherit' } } } },
+  data => { data.root = { request: { auth: { mode: 'none', basic: { password: 'do-not-print' } } } } },
+  data => { data.root = { request: { auth: { mode: 'apikey', apikey: { key: 'missing', value: 'do-not-print' } } } } },
+  data => { data.root = { request: { auth: { mode: 'bearer', bearer: { token: 'do-not-print\nheader' } } } } },
   data => { data.items[0].settings.timeout = 10 },
   data => { data.items[0].examples = [{ name: 'unsupported' }] },
   data => { data.items[0].request.params = [{ ...row('id', '1'), type: 'path' }] },
@@ -146,6 +190,8 @@ for (const change of [
   rejected(() => importBruno(data))
 }
 rejected(() => exportBruno({ ...tree, scripts: { unknown: 'do-not-print' } }))
+rejected(() => exportBruno({ ...tree, auth: { type: 'none', password: 'do-not-print' } }))
+rejected(() => exportBruno({ ...tree, items: [{ ...folder, auth: protectedTree.auth }] }))
 rejected(() => exportBruno({ ...tree, environments: [{ name: 'E',
   variables: [{ ...row('secret', 'do-not-print'), secret: true }] }] }))
 rejected(() => exportBruno({ ...sample, items: [{ ...first, request: { ...first.request, query: [row('id', '1')] } }] }))

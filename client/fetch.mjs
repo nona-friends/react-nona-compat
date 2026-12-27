@@ -6,6 +6,10 @@ const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/
 const target = new URL('./upstream/', import.meta.url)
 const sseParser = 'packages/bruno-electron/src/utils/sse-event-parser.js'
 const files = {
+  'e2e/tests/auth/apikey/fixtures/collections/apikey-auth-mode-test/dynamic-header-key.bru':
+    'e9fe7471878844b380a7233e553e895c5199ce590da7e98f8b2b5728b44d5d53',
+  'e2e/tests/auth/apikey/fixtures/collections/apikey-auth-mode-test/dynamic-query-key.bru':
+    '218da44ec16e6409f7c6fe70bc87bcff5e215c282010b14787f735c11150d143',
   'e2e/tests/grpc/make-request/fixtures/collection/HelloService/BidiHello.bru':
     'c7f13437792b95943c8883808938f8ff18d97e3d303c231ddd0860368ae7a55f',
   'e2e/tests/grpc/make-request/fixtures/collection/HelloService/LotOfGreetings.bru':

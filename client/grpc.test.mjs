@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { replyPage, rpcConfig, visibleMetadata } from './grpc.js'
 import { loadRequest } from './bru.js'
+import { withInheritedAuth } from './scope-auth.js'
 import { fileURLToPath } from 'node:url'
 const source = name => loadRequest(fileURLToPath(new URL(
   './upstream/e2e/tests/grpc/' + name + '.bru', import.meta.url)))
@@ -36,6 +37,16 @@ assert.throws(() => rpcConfig({ ...sample, url: 'grpc://remote.example' }, { tra
 const auth = { type: 'basic', username: 'a', password: 'b' }
 assert.throws(() => rpcConfig({ ...sample, auth }, { trace: true }), invalid)
 assert.deepEqual(rpcConfig({ ...sample, auth }).metadata.at(-1), ['authorization', 'Basic YTpi'])
+const inheritedAuth = { type: 'apikey', key: '{{field}}', value: '{{value}}', placement: 'header' }
+const secured = withInheritedAuth({ ...sample, inherit: true }, { inheritedAuth })
+const variables = [row('field', 'X-Client-Key'), row('value', 'sample')]
+assert.deepEqual(rpcConfig(secured, { variables }).metadata.at(-1), ['x-client-key', 'sample'])
+assert.throws(() => rpcConfig(secured, { variables, trace: true }), invalid)
+assert.throws(() => rpcConfig({ ...sample, auth: { ...inheritedAuth, placement: 'queryparams' } },
+  { variables }), /metadata header/)
+assert.throws(() => rpcConfig(secured, { variables: [row('field', 'grpc-status'), variables[1]] }), invalid)
+assert.throws(() => rpcConfig(secured, { variables: [row('field', 'User-Agent'), variables[1]] }), invalid)
+assert.throws(() => rpcConfig({ ...sample, auth: { ...inheritedAuth, key: 'user-agent', value: 'demo' } }), invalid)
 assert.deepEqual(rpcConfig({ ...sample, headers: [row('X-Key', 'one'), row('x-Key', 'two'), row('x-no', 'three', false)] })
   .metadata, [['x-key', 'one'], ['x-key', 'two']])
 assert.equal(rpcConfig({ ...sample, protoPath: '/not-approved.proto' }).schema, '')

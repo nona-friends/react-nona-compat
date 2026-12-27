@@ -286,9 +286,10 @@ export function resolveRequest(request, environment = null, variables = []) {
   if (graphql) result.graphqlVariables = expand(variablesText(request.graphqlVariables), true)
   else if (request.graphqlVariables) fail('Clear GraphQL variables before changing the body type.')
   if (request.auth) {
-    const { type, username, password, token } = request.auth
+    const { type, username, password, token, key, value, placement } = request.auth
     if (type === 'basic') result.auth = { type, username: expand(username), password: expand(password) }
     else if (type === 'bearer') result.auth = { type, token: expand(token) }
+    else if (type === 'apikey') result.auth = { type, key: expand(key), value: expand(value), placement }
     else fail('Unsupported authentication type.', 'BRU_UNSUPPORTED')
   }
   return validateRequest(result)

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { loadCollection } from './collection.js'
+import { collectionTree, loadCollection, withInheritedAuth } from './collection.js'
+import { loadRequest } from './bru.js'
+import { resolveRequest } from './environment.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'nona-collection-'))
 function put(relative, text) {
@@ -121,6 +123,74 @@ try {
   put('bruno.json', Uint8Array.of(0x7b, 0xff, 0x7d))
   assert.throws(() => loadCollection(dir), { code: 'BRU_INVALID' })
   assert.throws(() => loadCollection(join(dir, 'missing')), { code: 'BRU_INVALID' })
+  const authDir = join(dir, 'scoped')
+  const save = (relative, body) => put('scoped/' + relative, body)
+  const viaParent = name => request(name).replace('auth: none', 'auth: inherit')
+  save('bruno.json', '{"name":"Scoped"}')
+  save('collection.bru', 'auth {\n  mode: bearer\n}\n\nauth:bearer {\n  token: {{secret}}\n}\n')
+  save('root.bru', viaParent('Via root'))
+  save('none.bru', request('No auth'))
+  save('default.bru', request('Default').replace('  auth: none\n', ''))
+  save('override.bru', request('Local').replace('auth: none', 'auth: basic') +
+    '\nauth:basic {\n  username: local\n  password: sample\n}\n')
+  save('Implicit/folder.bru', 'meta {\n  name: Implicit\n}\n')
+  save('Implicit/deeper/inherited.bru', viaParent('Implicit'))
+  save('Nested/folder.bru', 'auth {\n  mode: basic\n}\n\nauth:basic {\n  username: agent\n  password: a:b\n}\n')
+  save('Nested/Child/folder.bru', 'auth {\n  mode: inherit\n}\n')
+  save('Nested/Child/request.bru', viaParent('Nearest'))
+  save('Nested/Stop/folder.bru', 'auth {\n  mode: none\n}\n')
+  save('Nested/Stop/deep/request.bru', viaParent('Stopped'))
+  save('Empty/folder.bru', 'auth {\n}\n')
+  save('Empty/request.bru', viaParent('Empty'))
+  save('Api/folder.bru', ['auth {', '  mode: apikey', '}', '', 'auth:apikey {',
+    '  key: X-Api-Key', '  value: {{secret}}', '  placement: header', '}', ''].join('\r\n'))
+  save('Api/request.bru', viaParent('API'))
+  const scoped = loadCollection(authDir)
+  assert.equal(scoped.requests.length, 9)
+  const credentials = name => {
+    const entry = scoped.requests.find(r => r.name === name)
+    assert.equal(entry.blockedReason, '')
+    const request = loadRequest(entry.path, { collection: true })
+    const original = structuredClone(request)
+    const draft = withInheritedAuth(request, entry)
+    assert.deepEqual(request, original)
+    assert.ok(!draft.inherit)
+    if (request.inherit && draft.auth) assert.notEqual(draft.auth, entry.inheritedAuth)
+    return resolveRequest(draft, { variables: [
+      { name: 'host', value: 'https://example.org', enabled: true },
+      { name: 'secret', value: 'test-key', enabled: true }
+    ] }).auth
+  }
+  for (const name of ['No auth', 'Default', 'Stopped', 'Empty']) assert.equal(credentials(name), undefined)
+  for (const name of ['Via root', 'Implicit']) assert.deepEqual(credentials(name), { type: 'bearer', token: 'test-key' })
+  assert.deepEqual(credentials('Local'), { type: 'basic', username: 'local', password: 'sample' })
+  assert.deepEqual(credentials('Nearest'), { type: 'basic', username: 'agent', password: 'a:b' })
+  assert.deepEqual(credentials('API'), { type: 'apikey', key: 'X-Api-Key', value: 'test-key', placement: 'header' })
+  const local = collectionTree(authDir)
+  assert.deepEqual(local.auth, { type: 'bearer', token: '{{secret}}' })
+  const nested = local.items.find(i => i.name === 'Nested')
+  assert.equal(nested.items.find(i => i.name === 'Child').inherit, true)
+  assert.deepEqual(nested.items.find(i => i.name === 'Stop').auth, { type: 'none' })
+  assert.equal(local.items.find(i => i.name === 'Implicit').auth, undefined)
+  const inherited = local.items.find(i => i.name === 'Via root').request
+  assert.equal(inherited.inherit, true)
+  assert.equal(inherited.auth, undefined)
+  for (const body of [
+    'auth {\n  mode: digest\n}\n',
+    'auth {\n  mode: bearer\n  mode: none\n}\n',
+    'auth {\n  mode: basic\n}\nauth:basic {\n  username: user\n}\n',
+    'auth {\n  mode: bearer\n}\nauth:bearer {\n  token: a\n  token: b\n}\n',
+    'auth {\n  mode: apikey\n}\nauth:apikey {\n  key: test\n  value: value\n}\n',
+    ...['', 'none', 'inherit', 'basic'].map(mode =>
+      (mode ? 'auth {\n  mode: ' + mode + '\n}\n' : '') + 'auth:bearer {\n  token: do-not-print\n}\n')
+  ]) {
+    save('Api/folder.bru', body)
+    const row = loadCollection(authDir).requests.find(r => r.name === 'API')
+    assert.ok(row.blockedReason && !row.blockedReason.includes('do-not-print'))
+    assert.equal(row.inheritedAuth, undefined)
+    assert.throws(() => withInheritedAuth(inherited, row), { code: 'BRU_INVALID' })
+    assert.throws(() => collectionTree(authDir), { code: 'BRU_INVALID' })
+  }
   console.log('PASS Bruno collection ordering, folders, ignores, variables and links')
 } finally {
   rmSync(dir, { recursive: true, force: true })

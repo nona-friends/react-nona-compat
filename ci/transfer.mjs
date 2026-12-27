@@ -98,6 +98,8 @@ function verify() {
   for (const items of [bruno.items, postman.item]) {
     assert.deepEqual(items.map(i => i.name), src.item.map(i => i.name))
   }
+  for (const item of bruno.items) assert.deepEqual(item.request.auth, { mode: 'inherit' })
+  for (const item of postman.item) assert.equal(item.request.auth, undefined)
   assert.equal(bruno.items[0].request.url, '{{baseUrl}}/users?page=1')
   assert.equal(bruno.items[1].request.body.json, src.item[1].request.body.raw)
   assert.equal(postman.variable[0].value, src.variable[0].value)

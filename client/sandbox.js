@@ -13,6 +13,12 @@ function requestApi(request) {
   const req = {
     url: request.url, method: request.method, headers,
     getUrl: () => req.url, getMethod: () => req.method,
+    getAuthMode() {
+      if (headers.Authorization?.startsWith('Bearer')) return 'bearer'
+      if (headers.Authorization?.startsWith('Basic')) return 'basic'
+      if (request.headerKey && headers[request.headerKey] === undefined) return 'none'
+      return request.authMode || 'none'
+    },
     getHeader: key => headers[key],
     getHeaders: () => ({ ...headers }),
     setHeader(key, value) { headers[key] = String(value) },

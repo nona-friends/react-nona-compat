@@ -2,7 +2,10 @@
 // See packages/bruno-electron/src/{utils/mount,services/mount/tree-builder}.js.
 import { isScriptBlock, readBruSource, readScripts, loadRequest } from './bru.js'
 import { loadEnvironment } from './environment.js'
+import { scopeAuth } from './scope-auth.js'
 import { getEffectiveTags } from './upstream/packages/bruno-common/src/tags/index.ts'
+
+export { withInheritedAuth } from './scope-auth.js'
 
 const fs = process.getBuiltinModule('node:fs')
 const path = process.getBuiltinModule('node:path')
@@ -130,16 +133,15 @@ function inherit(file, parent, scope, fallbackName, localData) {
     const variables = new Map(parent.variables.map(v => [v.name, v]))
     let blockedReason = parent.blockedReason
     if (item.malformed) blockedReason = unsupported
+    let inheritedAuth
+    try {
+      inheritedAuth = scopeAuth(item.blocks, parent.inheritedAuth, scope, localData)
+    } catch {
+      blockedReason = 'Invalid or unsupported authentication in collection.bru or folder.bru.'
+    }
     for (const [key, lines] of item.blocks) {
       if (key === 'meta' || key === 'docs' || isScriptBlock(key)) continue
-      if (key === 'auth' && lines.length <= 1) {
-        const auth = lines[0]?.trim()
-        if (!auth || /^mode\s*:\s*none$/.test(auth)) continue
-        if (scope === 'folder' && /^mode\s*:\s*inherit$/.test(auth)) {
-          if (localData) localData.inherit = true
-          continue
-        }
-      }
+      if (key === 'auth' || key.startsWith('auth:')) continue
       if (key === 'headers' && !lines.length) continue
       if (key !== 'vars:pre-request') {
         blockedReason = unsupported
@@ -172,7 +174,7 @@ function inherit(file, parent, scope, fallbackName, localData) {
     // Keep each scope separate, in collection-to-request order. Bruno's
     // sandwich flow reverses only the post-response and test phases.
     const scripts = local ? [...(parent.scripts || []), { scope, name, ...local }] : parent.scripts
-    return { name, seq: item.seq, tags, variables: Array.from(variables.values()), scripts, blockedReason }
+    return { name, seq: item.seq, tags, variables: Array.from(variables.values()), scripts, inheritedAuth, blockedReason }
   } catch {
     return { variables: parent.variables, scripts: parent.scripts, blockedReason: unsupported }
   }
@@ -291,6 +293,7 @@ function discover(directory, validateConfig) {
           type: item.type, tags: getEffectiveTags(item.tags, scope.tags),
           ...(detailed ? { ownTags: item.tags } : {}),
           ...(scope.scripts ? { scripts: scope.scripts, scriptFlow } : {}),
+          ...(scope.inheritedAuth && !scope.blockedReason ? { inheritedAuth: scope.inheritedAuth } : {}),
           ...(collectionVariables.length ? { collectionVariables } : {}),
           variables: scope.variables, blockedReason: scope.blockedReason ||
             (blockedScripts ? protocol + ' requests cannot run inherited scripts.' : '') })

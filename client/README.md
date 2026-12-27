@@ -34,8 +34,12 @@ of interleaved Postman items. Postman export uses Bruno's runner order.
 
 | Format | Supported subset |
 | --- | --- |
-| Bruno JSON v1 | Folders, requests, documentation, tags, assertions, scripts and flow, supported request auth and variables, named environments with literal variables and empty secret references. |
-| Postman v2.0 and v2.1, export v2.1 | Folders, documentation, plain collection variables, URL strings or objects, disabled headers and query rows, Basic and Bearer auth, raw text, XML, JSON, GraphQL, URL-encoded fields, multipart and binary file references. Import applies inherited credentials to individual requests. |
+| Bruno JSON v1 | Folders, requests, documentation, tags, assertions, scripts and flow, scoped auth and variables, named environments with literal variables and empty secret references. |
+| Postman v2.0 and v2.1, export v2.1 | Folders, documentation, plain collection variables, URL strings or objects, disabled headers and query rows, scoped auth, raw text, XML, JSON, GraphQL, URL-encoded fields, multipart and binary file references. |
+
+Both formats preserve Basic, Bearer and API key settings at their original
+level. In Postman, omitted auth inherits from the parent and `noauth` stops
+inheritance. Check the chosen scope before moving a request into a new folder.
 
 Keep active query parameters in the URL. Examples, custom transport settings
 and OpenCollection YAML remain unsupported. Both formats record local paths.
@@ -120,10 +124,30 @@ unquoted variables must supply valid JSON values. Unsupported providers, cycles
 and unresolved references stop the send. Secret references stay read-only.
 Plain environment values are stored on disk as text.
 
-The **Auth** panel cycles through **Basic**, **Bearer** and **No auth**.
-It can use literal values or variables. The password and token fields mask
-input on screen. Saving literal credentials writes them into the request file.
-Choose an explicit Authorization header or the panel, never both.
+### Authentication
+
+Open **Auth** and click the current mode to cycle through **No auth**,
+**Basic**, **Bearer**, **API key** and, in a collection, **Inherit**.
+Edits to inactive modes stay in the draft until you save or close the editor.
+Saving writes only the active mode. The password, token and key value fields
+mask input. Literal values are plain text in files and exports. Use variables
+where possible. Remove an explicit Authorization header before choosing
+Basic or Bearer.
+
+For an API key, enter the field name and value and choose **Header** or
+**Query param**. A query key is visible in the URL and may appear in logs.
+The editable URL remains unchanged. Duplicate fields stop the request.
+Pre-request scripts can replace or remove a header key. The query key is
+appended after pre-request scripts run. Review scripts before enabling them.
+
+**Inherit** uses the nearest folder with an auth setting, falling back to
+the collection. An explicit `none` stops that search. The parent keeps the
+credential and the request stores `inherit`. Edit the parent in `folder.bru`
+or `collection.bru` and reopen the collection to apply changes. When opening
+an inherited HTTP or GraphQL file alone, choose **Collections** to open its
+parent or explicitly choose a local auth mode before sending.
+
+![A saved query key with a masked value and unchanged URL](../docs/api-key.png)
 
 ## Run a selection
 
@@ -250,7 +274,7 @@ In scratch mode **HTTP** returns to the original draft.
    for plaintext. Without a scheme the client uses plaintext for loopback
    and TLS for other hosts. Use **Metadata** for request fields, including
    repeated keys and base64 values for names ending in `-bin`. Use **Auth**
-   for Basic or Bearer, preferably with variable references.
+   for Basic, Bearer or a header API key, preferably with variable references.
 2. **Discover** asks the server for services through reflection v1 or
    v1alpha. This sends the enabled metadata and authentication to that
    server. For local discovery, choose **Open proto** first. Imports can
@@ -303,7 +327,7 @@ changing the endpoint, headers, credentials or timers.
 1. Enter a `ws://` or `wss://` URL including any query string. Add
    handshake headers under **Headers**. For subprotocols, use one or more
    `Sec-WebSocket-Protocol` rows with comma-separated names in preference
-   order. **Auth** supports Basic and Bearer. Use **Settings** to set
+   order. **Auth** supports Basic, Bearer and API keys. Use **Settings** to set
    connection and pong deadlines and the periodic ping interval in milliseconds.
 2. Click **Connect**. The status line shows the negotiated protocol.
    **Ping** sends a manual control frame. The counters distinguish incoming
@@ -413,8 +437,8 @@ The [file adapter](bru.js) handles a subset of Bruno v2 HTTP requests.
 Use an existing regular UTF-8 `.bru` file up to 1 MiB with two-space
 indentation, a named `meta` block, one method block and optional
 headers, one supported body, docs, static assertions, auth and variables.
-A header name prefixed with `~` disables it. Unsupported blocks, inherited
-credentials and duplicate header names cause an error.
+A header name prefixed with `~` disables it. Unsupported blocks and duplicate
+header names cause an error.
 The adapter checks for external changes
 before replacing the file. Reopen the file to pick up external edits.
 URL and header fields allow 1,024 Unicode characters each. A text body allows

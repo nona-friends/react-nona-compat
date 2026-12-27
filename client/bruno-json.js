@@ -3,6 +3,7 @@
 // Project fields in both directions. Neither filesystem snapshots nor generated UIDs
 // belong to the transfer model. Script bodies are plain data throughout conversion.
 import { checkEditorText, validateRequest } from './bru.js'
+import { scopeCredentials } from './scope-auth.js'
 import { parseAssertions } from './assertions.js'
 import { isRowBody } from './bodies.js'
 
@@ -92,6 +93,45 @@ function writeCode(source, scope) {
     tests: text(scripts.tests ?? '') }
 }
 
+// bruno-schema/src/collections/index.js authSchema allows null inactive
+// methods. Any populated inactive dictionary must survive or block export.
+const credentials = { basic: ['username', 'password'], bearer: ['token'], apikey: ['key', 'value', 'placement'] }
+function readAuth(target, auth, scope) {
+  if (auth == null) return
+  object(auth, ['mode', ...Object.keys(credentials), 'awsv4', 'digest', 'ntlm', 'oauth1', 'oauth2', 'wsse', 'akamaiEdgegrid'])
+  const { mode } = auth
+  if (scope !== 'request' && !Object.keys(auth).length) return
+  if (typeof mode !== 'string') invalid()
+  if (Object.keys(auth).some(key => key !== 'mode' && key !== mode && auth[key] != null)) {
+    fail('Inactive Bruno authentication data.')
+  }
+  if (mode === 'inherit' && scope !== 'collection') target.inherit = true
+  else if (mode === 'none') {
+    if (scope !== 'request') target.auth = { type: 'none' }
+  } else if (Object.hasOwn(credentials, mode)) {
+    const fields = object(auth[mode], credentials[mode])
+    target.auth = scopeCredentials({ type: mode, ...fields })
+  } else fail('Unsupported Bruno authentication.')
+}
+
+function writeAuth(source, scope) {
+  const { auth, inherit } = source
+  if (inherit !== undefined && typeof inherit !== 'boolean') invalid()
+  if (inherit) {
+    if (auth || scope === 'collection') invalid()
+    return { auth: { mode: 'inherit' } }
+  }
+  // Preserve an absent folder selector. Emitting mode:none here would
+  // silently stop requests inheriting from an ancestor after re-import.
+  if (auth == null) return scope === 'request' ? { auth: { mode: 'none' } } : {}
+  if (auth.type === 'none' && scope !== 'request') {
+    object(auth, ['type'])
+    return { auth: { mode: 'none' } }
+  }
+  const { type, ...fields } = scopeCredentials(auth)
+  return { auth: { mode: type, [type]: fields } }
+}
+
 function readRoot(target, root, scope) {
   object(root, ['meta', 'docs', 'request'])
   const meta = object(root.meta ?? {}, ['name', 'seq', 'tags'])
@@ -108,18 +148,15 @@ function readRoot(target, root, scope) {
     }
   } else if (meta.seq != null || !empty(meta.tags)) fail('Collection tags or order are unsupported.')
   const data = object(root.request ?? {}, ['headers', 'auth', 'script', 'tests', 'vars'])
-  const auth = object(data.auth ?? {}, ['mode'])
-  if (!empty(data.headers) || (auth.mode != null && auth.mode !== 'none' &&
-      !(scope === 'folder' && auth.mode === 'inherit'))) fail('Inherited authentication or headers are unsupported.')
+  if (!empty(data.headers)) fail('Inherited headers are unsupported.')
   if (root.docs != null && text(root.docs)) target.docs = root.docs
-  if (auth.mode === 'inherit') target.inherit = true
+  readAuth(target, data.auth, scope)
   readCode(target, data, scope)
 }
 function writeRoot(source, scope) {
-  const root = { docs: text(source.docs ?? ''), request: { headers: [], auth: { mode: 'none' },
+  const root = { docs: text(source.docs ?? ''), request: { headers: [], ...writeAuth(source, scope),
     ...writeCode(source, scope) } }
   if (scope === 'folder') {
-    if (source.inherit) root.request.auth.mode = 'inherit'
     root.meta = { name: label(source.name), tags: list(source.tags).map(label) }
     if (source.seq != null) root.meta.seq = sequence(source.seq)
   }
@@ -199,15 +236,7 @@ function readRequest(item) {
     request.graphqlVariables = text(graphql.variables ?? '')
   } else if (isRowBody(mode)) request.bodyRows = bodyRows(mode, body[mode])
   else if (mode !== 'none') request.body = text(body[mode])
-  const auth = object(data.auth ?? { mode: 'none' }, ['mode', 'basic', 'bearer'])
-  if ((auth.mode !== 'basic' && auth.basic != null) || (auth.mode !== 'bearer' && auth.bearer != null)) {
-    fail('Inactive Bruno authentication data.')
-  }
-  if (auth.mode === 'inherit') request.inherit = true
-  else if (auth.mode === 'basic' || auth.mode === 'bearer') {
-    const keys = auth.mode === 'basic' ? ['username', 'password'] : ['token']
-    request.auth = { type: auth.mode, ...object(auth[auth.mode], keys) }
-  } else if (auth.mode !== 'none') fail('Unsupported Bruno authentication.')
+  readAuth(request, data.auth, 'request')
   if (data.docs != null && text(data.docs)) request.docs = data.docs
   readCode(request, data, 'request')
   readParams(data, request)
@@ -223,22 +252,17 @@ function readRequest(item) {
 function writeRequest(request) {
   object(request, ['name', 'path', '_source', 'method', 'url', 'headers', 'body', 'bodyType',
     'bodyRows', 'graphqlVariables', 'auth', 'inherit', 'query', 'scripts', 'variables', 'docs', 'assertions'])
-  const { method, url, headers, body, bodyType, graphqlVariables, auth, inherit } = validateRequest(request, true)
-  if (auth) object(auth, auth.type === 'basic' ? ['type', 'username', 'password'] : ['type', 'token'])
+  const { method, url, headers, body, bodyType, graphqlVariables } = validateRequest(request, true)
   const payload = { mode: bodyType, formUrlEncoded: [], multipartForm: [], file: [] }
   if (bodyType === 'graphql') payload.graphql = { query: body, variables: graphqlVariables ?? '' }
   else if (isRowBody(bodyType)) payload[bodyType] = bodyRows(bodyType, request.bodyRows)
   else if (bodyType !== 'none') payload[bodyType] = body
-  if (auth && inherit) invalid()
-  const credentials = { mode: auth?.type ?? (inherit ? 'inherit' : 'none') }
-  if (auth?.type === 'basic') credentials.basic = { username: auth.username, password: auth.password }
-  if (auth?.type === 'bearer') credentials.bearer = { token: auth.token }
   const params = activeParams(url)
   for (const row of list(request.query)) {
     if (row?.enabled !== false) fail('Put enabled query parameters in the URL.')
     params.push({ ...query(row), type: 'query' })
   }
-  return { method, url, headers: headers.map(row => pair(row)), params, body: payload, auth: credentials,
+  return { method, url, headers: headers.map(row => pair(row)), params, body: payload, ...writeAuth(request, 'request'),
     ...writeCode(request, 'request'), docs: text(request.docs ?? ''),
     assertions: list(request.assertions).map(row => pair(row)) }
 }
@@ -275,7 +299,7 @@ function writeItems(items, depth = 0) {
   return list(items).map(item => {
     const name = label(item?.name)
     if (item.items !== undefined) {
-      object(item, ['name', 'items', 'tags', 'seq', 'scripts', 'docs', 'variables', 'inherit'])
+      object(item, ['name', 'items', 'tags', 'seq', 'scripts', 'docs', 'variables', 'inherit', 'auth'])
       const folder = { name, type: 'folder', root: writeRoot(item, 'folder'), items: writeItems(item.items, depth + 1) }
       if (item.seq != null) folder.seq = sequence(item.seq)
       return folder
@@ -322,7 +346,7 @@ export function importBruno(data) {
 }
 
 export function exportBruno(tree) {
-  object(tree, ['name', 'items', 'tags', 'scripts', 'docs', 'variables', 'scriptFlow', 'environments'])
+  object(tree, ['name', 'items', 'tags', 'scripts', 'docs', 'variables', 'scriptFlow', 'environments', 'auth'])
   if (!Array.isArray(tree.items)) invalid()
   if (!empty(tree.tags)) fail('Collection tags are unsupported.')
   const name = label(tree.name)

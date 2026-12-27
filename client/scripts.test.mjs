@@ -88,6 +88,28 @@ try {
   assert.equal(runtime.get('testSetVar'), 'bruno-test-87267')
   assert.equal(sent.length, 5)
 
+  const inheritedAuth = { type: 'apikey', placement: 'header', key: 'X-Scope', value: '{{team}}' }
+  for (const remove of [true, false]) {
+    const draft = { ...ping, inherit: true, scripts: {
+      pre: `expect(req.getAuthMode()).to.equal('apikey')
+        expect(req.getHeader('X-Scope')).to.equal('{{team}}')
+        ${remove ? "req.deleteHeader('X-Scope')" : "req.setHeader('X-Scope', 'new-{{team}}')"}
+        expect(req.getAuthMode()).to.equal('${remove ? 'none' : 'apikey'}')`,
+      tests: `test('wire key', () => expect(req.getHeader('X-Scope')).to.equal(${remove ? 'undefined' : "'new-local'"}))`
+    } }
+    const result = await send(draft, { entry: { inheritedAuth, variables: [{ name: 'team', value: 'local' }] } })
+    assert.deepEqual(result.checks.map(c => c.passed), [true])
+    assert.equal(sent.at(-1).headers['x-scope'], remove ? undefined : 'new-local')
+    assert.equal(inheritedAuth.value, '{{team}}')
+  }
+  const manual = await send({ ...ping, scripts: {
+    pre: `req.setHeader('Authorization', 'Basic demo')
+      expect(req.getAuthMode()).to.equal('basic')
+      req.setHeader('Authorization', 'Bearer sample')`,
+    tests: "test('manual bearer', () => expect(req.getAuthMode()).to.equal('bearer'))"
+  } })
+  assert.deepEqual(manual.checks.map(c => c.passed), [true])
+
   const scoped = { collectionVariables: [{ name: 'team', value: 'root' }],
     variables: [{ name: 'team', value: 'child', scope: 'folder' }] }
   const changed = await send({ ...ping, method: 'POST', bodyType: 'json', body: '{}', scripts: {

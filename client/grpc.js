@@ -39,8 +39,9 @@ export function rpcConfig(draft, { environment, variables = [], trace, schema = 
   }))
   let auth
   if (draft.auth) {
-    const { type, username, password, token } = draft.auth
+    const { type, username, password, token, key, value, placement } = draft.auth
     auth = type === 'basic' ? { type, username: expand(username), password: expand(password) }
+      : type === 'apikey' ? { type, key: expand(key).toLowerCase(), value: expand(value), placement }
       : { type, token: expand(token) }
   }
   const method = list ? '' : draft.grpcMethod
@@ -54,7 +55,8 @@ export function rpcConfig(draft, { environment, variables = [], trace, schema = 
   if (trace && !traceAllowed({ url: 'http://' + target, auth, headers })) {
     fail('Trace requires a loopback URL and synthetic data without credentials.')
   }
-  if (auth) metadata.push(['authorization', auth.type === 'basic'
+  if (auth?.type === 'apikey') metadata.push([auth.key, auth.value])
+  else if (auth) metadata.push(['authorization', auth.type === 'basic'
     ? 'Basic ' + Buffer.from(auth.username + ':' + auth.password).toString('base64') : 'Bearer ' + auth.token])
   return { secure, target, timeout, list, method, metadata, first, schema, imports, ca: secure ? ca : undefined }
 }
