@@ -9,6 +9,45 @@ For an existing standalone Bruno request or a different deadline, run
 ./native --collection ./inventory --environment Local
 ```
 
+## Collection import and export
+
+1. Choose **Collections** in the editor or collection sidebar. **Open folder**
+   opens an existing Bruno collection. To import JSON, choose a file, type
+   its absolute path in **Source** or select **Paste JSON**.
+2. Select **Preview import**. Check the format, collection name, request,
+   folder, environment and script counts. Use **Choose folder** or enter an
+   existing absolute directory outside any collection. Give the new folder
+   a single name and select **Import collection**.
+3. Choose **Open imported** to inspect the generated requests. Review scripts
+   before enabling them. Opening a different collection prompts you to discard
+   unsaved edits. **Back** returns to the current editor.
+4. Save edits before choosing **Export Bruno** or **Export Postman**. Check
+   the snapshot, choose a destination and a new JSON filename and select
+   **Save export**. Reopen the preview to pick up later changes on disk.
+
+Use a private location. Credentials and variables can appear in plaintext.
+New directories use mode `0700` and files use `0600` on Linux. Import and
+export refuse existing names. Import generates filenames from item labels,
+adds suffixes for duplicates and stores the original labels in the requests.
+Bruno runs folders before requests at each level, which can change the order
+of interleaved Postman items. Postman export uses Bruno's runner order.
+
+| Format | Supported subset |
+| --- | --- |
+| Bruno JSON v1 | Folders, requests, documentation, tags, assertions, scripts and flow, supported request auth and variables, named environments with literal variables and empty secret references. |
+| Postman v2.0 and v2.1, export v2.1 | Folders, documentation, plain collection variables, URL strings or objects, disabled headers and query rows, Basic and Bearer auth, raw text, JSON and GraphQL. Import applies inherited credentials to individual requests. |
+
+Keep active query parameters in the URL. Examples, multipart and file bodies,
+custom transport settings and OpenCollection YAML remain unsupported.
+Postman events and scoped variables have no translation here. Use Bruno JSON
+to include environments. Export rejects nested collections, skipped requests
+and unsupported settings. Keep the original files for data outside this subset.
+
+Collection JSON is limited to 16 MiB, with up to 5,000 folders and requests
+and 32 folder levels. Generated files are limited to 1 MiB each and 32 MiB
+in total. See the [file tests](transfer.test.mjs), [GTK scenario](../ci/transfer.sh)
+and [saved export](../docs/exported.png).
+
 ## Scripts and tests
 
 Open **Scripts** to edit **Pre request**, **Post response** and **Tests**.
@@ -219,7 +258,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the 16 files listed in the script to `client/upstream/` and checks
+downloads the 20 files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in

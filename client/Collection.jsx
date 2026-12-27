@@ -4,6 +4,7 @@ import { loadEnvironment, saveEnvironment } from './environment.js'
 import { checkEditorText } from './bru.js'
 import Request, { fileError } from './Request'
 import Runner from './Runner.jsx'
+import Transfer from './Transfer.jsx'
 
 const pageSize = 7
 
@@ -87,7 +88,9 @@ function Variables({ environment, onClose, onSave }) {
   </column>
 }
 
-export default function Collection({ directory, preferred, timeout, trace, historyPath }) {
+export default function Collection({ directory, preferred, timeout, trace, historyPath, workspace }) {
+  const [transfer, setTransfer] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [loaded] = useState(() => open(directory, preferred))
   const [environment, setEnvironment] = useState(loaded.environment)
   const [envIndex, setEnvIndex] = useState(() => loaded.collection?.environments.findIndex(v => v.name === preferred) ?? -1)
@@ -128,7 +131,8 @@ export default function Collection({ directory, preferred, timeout, trace, histo
     setRequests(requests.map(entry => entry === active ? next : entry))
     setActive(next)
   }
-  return <row>
+  return <>
+  <row hidden={transfer}>
     <column panel width={244}>
       <text heading>{shorten(name, 18)}</text>
       <text hint>Environment</text>
@@ -154,6 +158,7 @@ export default function Collection({ directory, preferred, timeout, trace, histo
       {!!skipped && <text hint>{skipped} skipped</text>}
       <button width="fill" disabled={runner || editing || !matches.length}
         onClick={() => { setNote(''); setRunner(true) }}>Collection runner</button>
+      <button width="fill" disabled={runner || editing || busy} onClick={() => setTransfer(true)}>Collections</button>
     </column>
     <column>
       {!!note && <text>{note}</text>}
@@ -162,8 +167,10 @@ export default function Collection({ directory, preferred, timeout, trace, histo
         : editing ? <Variables environment={environment} onClose={() => setEditing(false)}
         onSave={saved => { setEnvironment(saved); setEditing(false); setNote('Environment saved') }} />
           : active ? <Request key={active.path} entry={active} path={active.path} drafts={drafts} runtime={runtime}
-          environment={environment} timeout={timeout} trace={trace} onSaved={saved} historyPath={historyPath} />
+          environment={environment} timeout={timeout} trace={trace} onSaved={saved} onBusy={setBusy} historyPath={historyPath} />
           : <text>No requests in this collection.</text>}
     </column>
   </row>
+  {transfer && <Transfer workspace={workspace} directory={directory} dirty={!!drafts.size} back={() => setTransfer(false)} />}
+  </>
 }

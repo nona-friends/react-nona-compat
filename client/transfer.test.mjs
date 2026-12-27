@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { loadRequest } from './bru.js'
+import { loadCollection } from './collection.js'
+import { planImport, planExport, readCollectionFile } from './transfer.js'
+
+const fixture = new URL('./upstream/e2e/tests/import/postman/fixtures/postman-v21.json', import.meta.url)
+const source = JSON.parse(readFileSync(fixture, 'utf8'))
+const dir = mkdtempSync(join(tmpdir(), 'nona-transfer-'))
+try {
+  source.item[0].request.url.query.push({ key: 'hidden', value: 'skip', disabled: true })
+  const plan = planImport(JSON.stringify(source))
+  const root = plan.save(dir, 'Inventory')
+  assert.throws(() => plan.save(dir, 'Inventory'), /already exists/)
+  assert.throws(() => plan.save(root, 'Nested'), /outside existing collections/)
+  for (const postman of [true, false]) {
+    const preview = planExport(root, postman)
+    const filename = postman ? 'export.postman_collection.json' : 'export.json'
+    const path = preview.save(dir, filename)
+    assert.throws(() => preview.save(dir, filename), /already exists/)
+    const json = readCollectionFile(path)
+    const data = JSON.parse(json)
+    if (postman) assert.deepEqual(data.item[0].request.url.query, source.item[0].request.url.query)
+    assert.ok(!json.includes(root) && !json.includes('_source'))
+    const copy = planImport(json).save(dir, postman ? 'from Postman' : 'from Bruno')
+    assert.deepEqual(readdirSync(copy).sort(), readdirSync(root).sort())
+    for (const name of readdirSync(root)) {
+      assert.equal(readFileSync(join(copy, name), 'utf8'), readFileSync(join(root, name), 'utf8'), name)
+    }
+  }
+  const sourceConfig = readFileSync(join(root, 'bruno.json'), 'utf8')
+  writeFileSync(join(root, 'bruno.json'), JSON.stringify({ ...JSON.parse(sourceConfig), scripts: { moduleWhitelist: ['custom'] } }))
+  assert.throws(() => planExport(root, false))
+  writeFileSync(join(root, 'bruno.json'), sourceConfig)
+  mkdirSync(join(root, 'environments', 'team'), { recursive: true })
+  assert.throws(() => planExport(root, true), /Nested/)
+  assert.throws(() => planImport('{incomplete'), /Invalid/)
+  assert.throws(() => plan.save(dir, '../escape'), /single new name/)
+  const duplicate = structuredClone(source.item[0])
+  duplicate.name = '../outside'
+  source.item.push(duplicate, duplicate)
+  const copy = planImport(JSON.stringify(source)).save(dir, 'Repeated labels')
+  const requests = loadCollection(copy).requests
+  assert.equal(requests.length, 4)
+  assert.equal(new Set(requests.map(row => row.path)).size, 4)
+  for (const row of requests.slice(2)) {
+    assert.equal(row.name, duplicate.name)
+    assert.equal(loadRequest(row.path).query[0].enabled, false)
+    assert.equal(row.path, join(copy, row.relative))
+  }
+  assert.ok(!readdirSync(dir).includes('outside.bru'))
+  const mixed = structuredClone(source)
+  const key = 'X: "quoted" {column}'
+  mixed.item[0].request.url.query.push({ key, value: 'off', disabled: true })
+  mixed.item = [mixed.item[0], { name: 'Group', item: [mixed.item[1]] }, mixed.item[1]]
+  const ordered = planImport(JSON.stringify(mixed)).save(dir, 'Grouped')
+  const listing = loadCollection(ordered)
+  assert.deepEqual(listing.requests.map(r => r.name), ['Create User', 'Get Users', 'Create User'])
+  const stored = loadRequest(listing.requests[1].path)
+  assert.equal(stored.query.at(-1).name, key)
+  assert.ok(stored._source.includes(String.raw`~"X: \"quoted\" {column}": off`))
+  const orderedCopy = planExport(ordered, true).save(dir, 'ordered.json')
+  const layout = JSON.parse(readCollectionFile(orderedCopy)).item
+  assert.deepEqual(layout.map(i => i.name), ['Group', 'Get Users', 'Create User'])
+  const brunoCopy = planExport(ordered, false).save(dir, 'ordered-bruno.json')
+  for (const [name, file] of [['Mixed Postman', orderedCopy], ['Mixed Bruno', brunoCopy]]) {
+    const copy = planImport(readCollectionFile(file)).save(dir, name)
+    const again = loadRequest(loadCollection(copy).requests[1].path)
+    assert.deepEqual(again.query, stored.query)
+  }
+  writeFileSync(join(ordered, 'Group', 'bruno.json'), '{"name":"Nested"}')
+  assert.equal(loadCollection(ordered).requests.length, 2)
+  assert.throws(() => planExport(ordered, false), /nested collection/)
+  const tooMany = { info: source.info, item: Array(5001).fill({ name: 'Group', item: [] }) }
+  assert.throws(() => planImport(JSON.stringify(tooMany)), /5,000 items/)
+  let nested = [source.item[0]]
+  for (let i = 0; i < 32; i++) nested = [{ name: 'Layer', item: nested }]
+  assert.equal(planImport(JSON.stringify({ info: source.info, item: nested })).info.folders, 32)
+  assert.throws(() => planImport(JSON.stringify({ info: source.info, item: [{ name: 'Layer', item: nested }] })), /too deeply/)
+  console.log('PASS collection files, round trips, duplicate names, conflicts and unsupported settings')
+} finally { rmSync(dir, { recursive: true, force: true }) }

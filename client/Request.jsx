@@ -3,6 +3,7 @@ import Headers from './upstream/packages/bruno-app/src/components/ResponsePane/T
 import { checkEditorText, loadRequest, saveRequest } from './bru.js'
 import { scriptedExchange } from './scripts.js'
 import Scripts from './Scripts.jsx'
+import Transfer from './Transfer.jsx'
 import { displayText } from './http.js'
 import { revision } from './collection.js'
 import { appendHistory, loadHistory, saveHistory } from './history.js'
@@ -156,7 +157,9 @@ function Response({ transport }) {
   )
 }
 
-export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath }) {
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, onBusy }) {
+  const [transfer, setTransfer] = useState(false)
+  const [changed, setChanged] = useState(false)
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
   const [localRuntime] = useState(() => new Map())
   const [scripts, setScripts] = useState(false)
@@ -173,7 +176,12 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   }
   const [selected, setSelected] = useState(0)
   const transport = useTransport(timeout, trace, document.request && !trace && path ? historyPath : '', path)
+  useLayoutEffect(() => {
+    if (onBusy) onBusy(transport.status === 'Sending')
+    return () => { if (onBusy) onBusy(false) }
+  }, [onBusy, transport.status])
   const { request, note } = document
+  if (transfer) return <Transfer workspace={workspace} dirty={changed} back={() => setTransfer(false)} />
   if (!request) return <text>{note}</text>
   const { method, headers, bodyType, auth } = request
   const graphql = bodyType === 'graphql'
@@ -181,6 +189,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   const busy = transport.status === 'Sending'
 
   function edit(patch) {
+    setChanged(true)
     setDocument({ request: { ...request, ...patch }, note: path ? 'Unsaved changes' : 'Scratch request' })
   }
   function onText(apply, multiline = false) {
@@ -213,6 +222,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     try {
       const saved = saveRequest(path, request, { collection: !!entry })
       setDocument({ request: saved, note: 'Saved' })
+      setChanged(false)
       if (onSaved) onSaved(revision(saved._source), saved.bodyType === 'graphql' ? 'graphql' : 'http')
     } catch (error) {
       setDocument({ request, note: fileError(error) })
@@ -249,6 +259,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
       <row>
         <text heading width={215}>{graphql ? 'Bruno   /   GraphQL' : 'Bruno   /   HTTP'}</text>
         <text>{note}</text>
+        {workspace && <button width={132} disabled={busy} onClick={() => setTransfer(true)}>Collections</button>}
         <button width={110} disabled={busy} onClick={() => setScripts(true)}>Scripts</button>
         {path && <button width={104} onClick={save}>Save</button>}
       </row>

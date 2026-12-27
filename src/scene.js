@@ -6,6 +6,7 @@ const roles = {
 }
 
 function label(node) {
+  if (node.props.hidden) return ''
   if (node.type === '#text') return node.text
   return node.children.map(label).join('')
 }
@@ -66,7 +67,7 @@ export function scene(gui, options) {
     const children = []
     if (kind === 'column' || kind === 'row') {
       for (const child of node.children) {
-        if (child.type === '#anchor' || (child.type === '#text' && !child.text.trim())) continue
+        if (child.props.hidden || child.type === '#anchor' || (child.type === '#text' && !child.text.trim())) continue
         children.push(sync(child, seen))
       }
     }
@@ -78,13 +79,14 @@ export function scene(gui, options) {
     }
     if (!node.widget) {
       node.widget = new gui.Element(kind, props, children)
+      const widget = node.widget
       if (kind === 'button') node.off = node.widget.on('activate', () => {
-        if (!closed && !node.props.disabled && node.props.onClick) {
+        if (!closed && node.widget === widget && !node.props.disabled && node.props.onClick) {
           dispatch(() => node.props.onClick())
         }
       })
       if (kind === 'entry' || kind === 'password' || kind === 'textview') node.off = node.widget.on('input', event => {
-        if (closed || node.props.readOnly || node.props.disabled) return
+        if (closed || node.widget !== widget || node.props.readOnly || node.props.disabled) return
         node.previous.text = event.text
         const change = node.props.onChange
         dispatch(() => { if (change) change({ target: { value: event.text } }) })
@@ -131,6 +133,7 @@ export function scene(gui, options) {
       if (seen.includes(old)) continue
       if (old.off) old.off()
       old.widget.dispose()
+      old.off = old.widget = old.previous = old.last = null
     }
     live = seen
     if (opened && trace) report()
@@ -162,5 +165,13 @@ export function scene(gui, options) {
     return { unmount }
   }
 
-  return { root, commit, open }
+  function chooseFile(options) {
+    if (!opened || closed) throw new Error('File selection requires an open window')
+    return win.chooseFile(options)
+  }
+  function chooseFolder(options) {
+    if (!opened || closed) throw new Error('Folder selection requires an open window')
+    return win.chooseFolder(options)
+  }
+  return { root, commit, open, chooseFile, chooseFolder }
 }

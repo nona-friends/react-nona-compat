@@ -217,7 +217,7 @@ function parse(path, source, options) {
       : kind === 'body:graphql:vars' ? 'graphqlVars'
       : ['auth:basic', 'auth:bearer'].includes(kind) ? 'auth' : kind
     if (key === kind && !isScriptBlock(key) &&
-        !['meta', 'headers', 'docs', 'vars:pre-request', 'assert', 'settings'].includes(key)) {
+        !['meta', 'headers', 'docs', 'params:query', 'vars:pre-request', 'assert', 'settings'].includes(key)) {
       unsupported('This request contains unsupported .bru blocks.')
     }
     if (blocks[key]) invalid('Duplicate .bru block.')
@@ -287,6 +287,15 @@ function parse(path, source, options) {
     request.graphqlVariables = (blocks.graphqlVars?.rows || []).map(line => line.slice(2)).join('\n')
   }
   if (auth) request.auth = auth
+  if (blocks.docs) request.docs = blocks.docs.rows.map(line => line.slice(2)).join('\n')
+  if (blocks['params:query']) {
+    request.query = blocks['params:query'].rows.filter(line => line.trim()).map(line => {
+      const pair = /^  ~(?:"((?:[^"\\]|\\")*)"|([^:"{} \t]+)):[ \t]*(.*)$/.exec(line)
+      if (!pair) unsupported('Use disabled query rows with quoted keys. Keep active parameters in the URL.')
+      const name = pair[2] ?? pair[1].replace(/\\"/g, '"')
+      return { name: plain(name), value: pair[3].trim(), enabled: false }
+    })
+  }
   if (blocks.assert) request.assertions = parseAssertions(blocks.assert.rows)
   const scripts = readScripts(kind => blocks[kind]?.rows)
   if (scripts) request.scripts = scripts
@@ -382,6 +391,92 @@ function render(document, edits) {
     result = result.slice(0, edit.index).concat(edit.rows, result.slice(edit.index + edit.size))
   }
   return bom + result.join(eol)
+}
+
+function plain(value) {
+  checkEditorText(value)
+  if (!value.trim() || value.trim() !== value || value.startsWith("'''")) invalid('Invalid imported name.')
+  return value
+}
+
+function pairRows(rows, variables = false) {
+  return rows.map(row => {
+    const key = plain(row.name)
+    checkEditorText(row.value)
+    if (/^~|:/.test(key) || typeof row.enabled !== 'boolean' || row.secret ||
+        row.value.trim() !== row.value || row.value.startsWith("'''") ||
+        (variables && (!/^[\w.-]+$/.test(key) || key === '__proto__'))) {
+      unsupported('A variable, assertion or query row cannot be represented in BRU.')
+    }
+    return '  ' + (row.enabled ? '' : '~') + key + ': ' + row.value
+  })
+}
+
+function metaRows(item, seq, kind) {
+  const tags = item.tags || []
+  const rows = ['meta {', '  name: ' + plain(item.name)]
+  if (kind) rows.push('  type: ' + kind)
+  if (!Number.isSafeInteger(seq) || seq < 1) invalid('Expected a positive sequence number.')
+  rows.push('  seq: ' + seq)
+  if (tags.length) {
+    rows.push('  tags: [')
+    for (const tag of tags) {
+      if (plain(tag) === ']') invalid('Invalid tag.')
+      rows.push('    ' + tag)
+    }
+    rows.push('  ]')
+  }
+  return rows.concat('}')
+}
+
+function multiline(kind, value) {
+  checkScript(value)
+  return [kind + ' {', ...value.split('\n').map(line => '  ' + line), '}']
+}
+
+// New files are rendered from validated fields only. Never trust an imported
+// filename, source snapshot or key as an unindented line of Bruno syntax.
+export function encodeBru(item, seq, root = false) {
+  const req = item.request
+  const data = req || item
+  const blocks = []
+  if (!root) blocks.push(metaRows(item, seq, req ? 'http' : null))
+  if (!req && item.inherit) blocks.push(['auth {', '  mode: inherit', '}'])
+  if (req) {
+    // Use the same render path as the normal editor, then parse the result
+    // before any files are created. The placeholder is never sent or saved.
+    blocks.push(['get {', '  url: https://invalid.invalid/', '  body: none', '  auth: none', '}'])
+    if (req.query?.length) {
+      if (req.query.some(q => q.enabled !== false)) unsupported('Keep active query parameters in the URL.')
+      const query = req.query.map(row => {
+        const key = plain(row.name)
+        checkEditorText(row.value)
+        if (/[\\\t]/.test(key) || row.value !== row.value.trim() || row.value.startsWith("'''")) {
+          unsupported('Invalid disabled query key or value.')
+        }
+        const name = /[:"{} ]/.test(key) ? '"' + key.replaceAll('"', '\\"') + '"' : key
+        return '  ~' + name + ': ' + row.value
+      })
+      blocks.push(['params:query {', ...query, '}'])
+    }
+    if (req.assertions?.length) blocks.push(['assert {', ...pairRows(req.assertions), '}'])
+  }
+  if (data.variables?.length) {
+    if (!req && data.variables.some(v => v.value.includes('{{'))) unsupported('Templated folder variables are unsupported.')
+    blocks.push(['vars:pre-request {', ...pairRows(data.variables, true), '}'])
+  }
+  if (!req && data.scripts) {
+    for (const [key, kind] of Object.entries(scriptKinds)) {
+      if (data.scripts[key]) blocks.push(multiline(kind, data.scripts[key]))
+    }
+  }
+  if (data.docs) blocks.push(multiline('docs', data.docs))
+  const source = blocks.map(block => block.join('\n')).join('\n\n')
+  if (!req) return source ? source + '\n' : ''
+  const options = { collection: true }
+  const next = render(parse('', source + '\n', options), req)
+  parse('', next, options)
+  return next
 }
 
 export function replaceBruSource(path, source, next) {

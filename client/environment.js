@@ -104,6 +104,33 @@ export function loadEnvironment(path) {
   return parse(path, readBruSource(path)).environment
 }
 
+function environmentBlock(current) {
+  const block = ['vars {']
+  for (const [key, enabled, value] of current) {
+    const prefix = '  ' + (enabled ? '' : '~') + key + ': '
+    if (!value.includes('\n')) block.push(prefix + value)
+    else {
+      block.push(prefix + "'''")
+      for (const part of value.split('\n')) block.push('    ' + part)
+      block.push("  '''")
+    }
+  }
+  block.push('}')
+  return block
+}
+
+export function encodeEnvironment({ variables, color = '' }) {
+  checkRows(variables)
+  checkEditorText(color)
+  const lines = environmentBlock(variables.filter(v => !v.secret).map(v => [v.name, v.enabled, v.value]))
+  const keys = variables.filter(v => v.secret).map(v => (v.enabled ? '' : '~') + v.name)
+  if (keys.length) lines.push('', 'vars:secret [', '  ' + keys.join(',\n  '), ']')
+  if (color) lines.push('', 'color: ' + color)
+  const source = lines.join('\n') + '\n'
+  parse('environment.bru', source)
+  return source
+}
+
 export function saveEnvironment(path, environment) {
   if (environment?.path !== path || typeof environment?._source !== 'string') {
     fail('Reload the environment before saving.', 'BRU_CONFLICT')
@@ -119,17 +146,7 @@ export function saveEnvironment(path, environment) {
   const literals = rows => rows.filter(v => !v.secret).map(v => [v.name, v.enabled, v.value])
   const current = literals(variables)
   if (JSON.stringify(current) !== JSON.stringify(literals(previous.variables))) {
-    const block = ['vars {']
-    for (const [key, enabled, value] of current) {
-      const prefix = '  ' + (enabled ? '' : '~') + key + ': '
-      if (!value.includes('\n')) block.push(prefix + value)
-      else {
-        block.push(prefix + "'''")
-        for (const part of value.split('\n')) block.push('    ' + part)
-        block.push("  '''")
-      }
-    }
-    block.push('}')
+    const block = environmentBlock(current)
     // Preserve the complete secret block, color, BOM and line ending style.
     const before = start < 0 ? [] : lines.slice(0, start)
     next = bom + before.concat(block, lines.slice(end + 1)).join(eol)

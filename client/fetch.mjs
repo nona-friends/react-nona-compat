@@ -5,6 +5,10 @@ const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
 const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
 const target = new URL('./upstream/', import.meta.url)
 const files = {
+  'e2e/tests/import/test-data/sample-postman.json': '8cb25b51131770af4116e7c61ede372361e78715749d317bb051f602200db739',
+  'e2e/tests/import/postman/fixtures/postman-v21.json': '86c0b3c578213a9ec35242f5d8902d9289d357cfe1f91497e669470db76e96a2',
+  'e2e/tests/import/postman/fixtures/postman-v20.json': 'b4e1096997a73551145198e2124ff43e9fd7d00e006871285ee2b469c7e68ba1',
+  'e2e/tests/environments/create-environment/fixtures/bruno-collection.json': '0b47424f91a2a45fab887cb10fdb1cc0ae698437f26f2b90efee7aec2805f989',
   'packages/bruno-js/src/test.js': 'b864abc2a5ea9a04dda438959edc66cf5b93860578b251e3fb99becf633e3eed',
   'packages/bruno-tests/collection/scripting/api/bru/setVar.bru': '21270b03352ed67a0bfc57c7a5dc737f033db4edfbbfda6d81f25dac1bc491c5',
   'packages/bruno-tests/collection/scripting/api/bru/getVar.bru': '94625304cb0880cb60aa95119429671a6fa431929dfa30040b7b9bc32d10d06c',

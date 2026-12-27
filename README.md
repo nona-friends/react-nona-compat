@@ -9,7 +9,15 @@ Open a GraphQL schema, build a nested operation with Bruno's original
 query builder and edit JSON variables. See [GraphQL](client/README.md#graphql).
 Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
-OpenCollection YAML, the remaining script APIs, OAuth, import/export and other protocols.
+OpenCollection YAML, the remaining script APIs, OAuth and other protocols.
+
+Use [Collections](client/README.md#collection-import-and-export) to preview a
+Bruno JSON or Postman collection, create a new folder and export a snapshot.
+The [GTK test](ci/transfer.sh) imports a pinned Bruno fixture adapted for a
+local service, sends its GET and POST requests and repeats both requests
+after each export and reimport. It compares the generated files byte for byte.
+
+![Opening a newly imported Postman collection in GTK](docs/imported.png)
 
 Use [Scripts](client/README.md#scripts-and-tests) to edit request scripts and
 run JavaScript tests with Chai. The runner can pass a response value to later
@@ -122,6 +130,12 @@ mount(process.getBuiltinModule('nona:gui'), App, { title: 'Clicks', width: 480, 
 Call `await bundle('entry.jsx', 'app.js')` from a build script that imports
 `{ bundle }` from `react-nona-compat/build`. Compile the result with Nona as
 above. `mount` returns an object with an idempotent `unmount()`.
+
+For native dialogs, pass `props: ({ chooseFile, chooseFolder }) => ({ chooseFile, chooseFolder })`
+in the window options. In a component, `await chooseFolder({ title: 'Destination' })`
+returns a local path or `null` on dismissal. A plain props object also works.
+Use `hidden` on a container to keep React state while its native controls
+leave the layout. Revealing the container rebuilds the controls and listeners.
 
 The host supports function components, hooks, keyed children, rows, columns,
 text, buttons, controlled inputs, masked password inputs and multiline text views. A small subset of HTML tags maps to

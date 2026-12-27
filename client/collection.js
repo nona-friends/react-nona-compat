@@ -1,6 +1,7 @@
 // Desktop BRU discovery, pinned to usebruno/bruno 67a5b48.
 // See packages/bruno-electron/src/{utils/mount,services/mount/tree-builder}.js.
-import { isScriptBlock, readBruSource, readScripts } from './bru.js'
+import { isScriptBlock, readBruSource, readScripts, loadRequest } from './bru.js'
+import { loadEnvironment } from './environment.js'
 import { getEffectiveTags } from './upstream/packages/bruno-common/src/tags/index.ts'
 
 const fs = process.getBuiltinModule('node:fs')
@@ -89,7 +90,7 @@ function scan(source) {
     if (blocks.has(match[1]) && match[1] === 'meta') invalid('Ambiguous Bruno metadata.')
     if (i === lines.length || blocks.has(match[1])) malformed = true
     const rows = lines.slice(start + 1, i)
-    blocks.set(match[1], script ? rows : rows.filter(line => line.trim()))
+    blocks.set(match[1], script || match[1] === 'docs' ? rows : rows.filter(line => line.trim()))
   }
   const meta = Object.create(null)
   const labels = []
@@ -120,7 +121,7 @@ function scan(source) {
     seq: Number.isSafeInteger(seq) && seq > 0 ? seq : undefined }
 }
 
-function inherit(file, parent, scope, fallbackName) {
+function inherit(file, parent, scope, fallbackName, localData) {
   if (!file) return parent
   try {
     const item = scan(readBruSource(file))
@@ -132,7 +133,10 @@ function inherit(file, parent, scope, fallbackName) {
       if (key === 'auth' && lines.length <= 1) {
         const auth = lines[0]?.trim()
         if (!auth || /^mode\s*:\s*none$/.test(auth)) continue
-        if (scope === 'folder' && /^mode\s*:\s*inherit$/.test(auth)) continue
+        if (scope === 'folder' && /^mode\s*:\s*inherit$/.test(auth)) {
+          if (localData) localData.inherit = true
+          continue
+        }
       }
       if (key === 'headers' && !lines.length) continue
       if (key !== 'vars:pre-request') {
@@ -148,6 +152,7 @@ function inherit(file, parent, scope, fallbackName) {
         }
         const name = pair[2]
         const enabled = pair[1] !== '~'
+        if (localData) localData.variables.push({ name, enabled, value: pair[3].trim(), secret: false, scope })
         // Inactive overrides do not erase an enabled ancestor's value.
         if (enabled || !variables.has(name)) {
           variables.set(name, { name, enabled, value: pair[3].trim(), secret: false, scope })
@@ -156,6 +161,11 @@ function inherit(file, parent, scope, fallbackName) {
     }
     const tags = scope === 'folder' ? getEffectiveTags(item.tags, parent.tags) : []
     const local = readScripts(kind => item.blocks.get(kind))
+    if (localData) {
+      if (local) localData.scripts = local
+      if (item.tags.length) localData.tags = item.tags
+      if (item.blocks.has('docs')) localData.docs = item.blocks.get('docs').map(line => line.slice(2)).join('\n')
+    }
     const name = validName(item.name) ? item.name : fallbackName
     // Keep each scope separate, in collection-to-request order. Bruno's
     // sandwich flow reverses only the post-response and test phases.
@@ -183,12 +193,14 @@ function orderFolders(folders) {
   return ordered.flat()
 }
 
-function discover(directory) {
+function discover(directory, validateConfig) {
+  const detailed = !!validateConfig
   if (!validName(directory)) invalid('Choose a Bruno collection directory.')
   const root = path.resolve(directory)
   const stat = fs.lstatSync(root)
   if (!stat.isDirectory() || stat.isSymbolicLink()) invalid('Choose a directory without links.')
   const config = configAt(root)
+  if (detailed) validateConfig(config, config.name)
   // packages/bruno-electron/src/ipc/network/prepare-request.js, mergeScripts.
   const scriptFlow = config.scripts?.flow === 'sequential' ? 'sequential' : 'sandwich'
   const ignored = ignoreRules(config.ignore)
@@ -198,14 +210,23 @@ function discover(directory) {
     config.headers || config.auth || config.vars
   const base = { variables: [], blockedReason: configured ? 'Unsupported bruno.json transport settings.' : '' }
   let collectionVariables
+  let count = 0
+  let bytes = 0
 
-  function visit(folder, relative, parent) {
+  function visit(folder, relative, parent, depth = 0) {
+    if (detailed && depth > 32) invalid('The collection exceeds 32 folder levels.')
+    const data = detailed ? { variables: [] } : undefined
     const names = fs.readdirSync(folder).sort()
+    if (relative && names.includes('bruno.json')) {
+      if (detailed) invalid('A nested collection requires a separate export.')
+      result.skipped++
+      return { name: path.basename(folder), relative, requests: [] }
+    }
     const control = relative ? 'folder.bru' : 'collection.bru'
     const present = file => names.includes(file) && !ignored.matches(relative ? relative + '/' + file : file)
     const hasControl = relative !== 'environments' && present(control)
     let scope = inherit(hasControl ? path.join(folder, control) : null, parent,
-      relative ? 'folder' : 'collection', relative ? path.basename(folder) : config.name)
+      relative ? 'folder' : 'collection', relative ? path.basename(folder) : config.name, data)
     if (!relative) collectionVariables = scope.variables
     const alternatives = relative ? ['folder.yml', 'folder.yaml'] :
       ['collection.yml', 'collection.yaml', 'opencollection.yml']
@@ -214,8 +235,13 @@ function discover(directory) {
     }
     const folders = []
     const entries = []
+    if (detailed && scope.blockedReason) invalid(scope.blockedReason)
     for (const name of names) {
       const rel = relative ? relative + '/' + name : name
+      if (detailed && (name === 'mocks' || /\.ya?ml$/i.test(name) ||
+          (relative && name === 'environments') || (relative === 'environments' && excluded.has(name)))) {
+        invalid('Export cannot preserve YAML, mocks or nested environment trees.')
+      }
       if (ignored.paths.has(rel) || excluded.has(name) || name.startsWith('.env.') ||
           (!relative && name === 'mocks')) continue
       if (!validName(name) || name.includes('\\') || name.includes('/') || name === '.' || name === '..') {
@@ -224,14 +250,18 @@ function discover(directory) {
       }
       const full = path.join(folder, name)
       const info = fs.lstatSync(full)
+      if (detailed && (++count > 10000 || ((bytes += info.size) > 32 * 1024 * 1024))) {
+        invalid('Collection export is limited to 10,000 entries and 32 MiB.')
+      }
       if (info.isSymbolicLink()) {
         result.skipped++
         continue
       }
       if (info.isDirectory()) {
+        if (detailed && relative === 'environments') invalid('Nested environment directories cannot be exported.')
         if (relative === 'environments' || (relative && name === 'environments')) continue
-        const child = visit(full, rel, scope)
-        if (rel !== 'environments' && (child.requests.length || child.hasControl)) folders.push(child)
+        const child = visit(full, rel, scope, depth + 1)
+        if (rel !== 'environments' && (detailed || child.requests.length || child.hasControl)) folders.push(child)
         continue
       }
       if (!name.endsWith('.bru') || ignored.matches(rel)) continue
@@ -255,6 +285,7 @@ function discover(directory) {
         entries.push({ name: item.name, relative: rel, path: full, seq: item.seq ?? 1,
           directory: root, revision: revision(source),
           type: item.type, tags: getEffectiveTags(item.tags, scope.tags),
+          ...(detailed ? { ownTags: item.tags } : {}),
           ...(scope.scripts ? { scripts: scope.scripts, scriptFlow } : {}),
           ...(collectionVariables.length ? { collectionVariables } : {}),
           variables: scope.variables, blockedReason: scope.blockedReason })
@@ -263,15 +294,36 @@ function discover(directory) {
       }
     }
     const requests = []
-    for (const child of orderFolders(folders)) {
+    const sorted = orderFolders(folders)
+    for (const child of sorted) {
       for (const entry of child.requests) requests.push(entry)
     }
     for (const entry of entries.sort((a, b) => a.seq - b.seq || byName(a, b))) requests.push(entry)
+    if (detailed) {
+      data.name = relative ? (hasControl && validName(scope.name) ? scope.name : path.basename(folder)) : config.name
+      if (relative && hasControl && scope.seq) data.seq = scope.seq
+      data.items = sorted.map(child => child.data)
+      for (const entry of entries) {
+        const request = loadRequest(entry.path, { collection: true })
+        if (revision(request._source) !== entry.revision) invalid('Request changed while preparing export.')
+        delete request.path
+        delete request._source
+        data.items.push({ name: entry.name, seq: entry.seq, tags: entry.ownTags, request })
+      }
+    }
     return { name: hasControl && validName(scope.name) ? scope.name : path.basename(folder),
-      relative, hasControl, seq: hasControl ? scope.seq : undefined, requests }
+      relative, hasControl, seq: hasControl ? scope.seq : undefined, requests, data }
   }
-  result.requests = visit(root, '', base).requests
+  const snapshot = visit(root, '', base)
+  result.requests = snapshot.requests
   result.environments.sort(byName)
+  if (detailed) {
+    if (result.skipped) invalid('Resolve skipped files and links before exporting.')
+    return { ...snapshot.data, scriptFlow, environments: result.environments.map(entry => {
+      const { name, variables, color } = loadEnvironment(entry.path)
+      return { name, variables, color }
+    }) }
+  }
   return result
 }
 
@@ -282,4 +334,8 @@ export function loadCollection(directory) {
     if (error?.code === 'BRU_INVALID') throw error
     invalid('Could not open this collection. Check the directory and bruno.json.')
   }
+}
+
+export function collectionTree(directory, validateConfig = () => {}) {
+  return discover(directory, validateConfig)
 }

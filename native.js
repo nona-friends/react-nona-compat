@@ -1,4 +1,5 @@
 import { mount } from './src/index.js'
+import { useState } from 'react'
 import Demo from './client/App'
 import Request from './client/Request'
 import Collection from './client/Collection.jsx'
@@ -30,14 +31,17 @@ if (historyAt >= 0 && (!historyPath || historyPath.startsWith('--') || trace || 
   throw new Error('--history <private-file> requires --request or --collection without --trace')
 }
 
-function Client() {
-  const options = { timeout, trace, historyPath }
-  if (directory) return <Collection directory={directory} preferred={preferred} {...options} />
+function Client({ chooseFile, chooseFolder }) {
+  const [root, setRoot] = useState({ directory, preferred, version: 0 })
+  const workspace = { chooseFile, chooseFolder, open: directory => setRoot({ directory, version: root.version + 1 }) }
+  const options = { timeout, trace, historyPath, workspace }
+  if (root.directory) return <Collection key={root.version} directory={root.directory} preferred={root.preferred} {...options} />
   return <Request path={path} {...options} />
 }
 
 mount(process.getBuiltinModule('nona:gui'), demo ? Demo : Client, {
   title: demo ? 'Bruno | Header inspector' : 'Bruno | HTTP client',
+  props: tools => tools,
   width: demo ? 940 : directory ? 1190 : 970,
   height: demo ? 620 : historyPath ? 788 : 740,
   minWidth: demo ? 780 : directory ? 1110 : 880,

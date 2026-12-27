@@ -1,0 +1,317 @@
+// Bruno JSON v1 at the revision pinned in fetch.mjs. See bruno-schema/src/collections
+// and bruno-app/src/utils/{collections/export,importers/bruno-collection,importers/common}.
+// Project fields in both directions. Neither filesystem snapshots nor generated UIDs
+// belong to the transfer model. Script bodies are plain data throughout conversion.
+import { checkEditorText, validateRequest } from './bru.js'
+import { parseAssertions } from './assertions.js'
+
+function fail(message, code = 'BRU_UNSUPPORTED') {
+  const error = new Error(message)
+  error.code = code
+  throw error
+}
+function invalid() { fail('Invalid Bruno collection JSON v1.', 'BRU_INVALID') }
+function object(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
+  if (Object.keys(value).some(key => !keys.includes(key))) fail('Unsupported field in Bruno collection.')
+  return value
+}
+function list(value = []) {
+  if (!Array.isArray(value)) invalid()
+  return value
+}
+function empty(value) {
+  return value == null || value === '' || (Array.isArray(value) && !value.length)
+}
+function text(value) {
+  checkEditorText(value, true)
+  if (value.includes('\r')) fail('Use LF line endings in Bruno text fields.')
+  return value
+}
+function line(value) {
+  checkEditorText(value)
+  if (value.trim() !== value || value.startsWith("'''")) invalid()
+  return value
+}
+function label(value) {
+  if (!line(value) || /[\x00-\x1f\x7f\u2028\u2029]/.test(value)) invalid()
+  return value
+}
+function sequence(value) {
+  if (!Number.isSafeInteger(value) || value < 1) invalid()
+  return value
+}
+
+function pair(row, extra = []) {
+  object(row, ['name', 'value', 'enabled', 'uid', 'annotations', 'description', ...extra])
+  if (!empty(row.annotations) || !empty(row.description)) fail('Annotated Bruno rows are unsupported.')
+  if (typeof row.enabled !== 'boolean') invalid()
+  return { name: label(row.name), value: text(row.value), enabled: row.enabled }
+}
+function variables(rows, scope) {
+  const seen = new Set()
+  return list(rows).map(row => {
+    const entry = pair(row, ['secret', 'scope', 'type', 'local', 'dataType'])
+    const { name, value } = entry
+    if (!/^[\w.-]+$/.test(name) || name === 'process' || name.startsWith('process.') ||
+        name.split('.').some(k => !k || ['__proto__', 'prototype', 'constructor'].includes(k)) ||
+        seen.has(name) || value.trim() !== value || value.includes("'''")) invalid()
+    seen.add(name)
+    if ((row.secret !== undefined && typeof row.secret !== 'boolean') ||
+        (row.scope !== undefined && row.scope !== scope)) invalid()
+    if (row.local || (row.type != null && row.type !== 'text') ||
+        (row.dataType != null && row.dataType !== 'string')) fail('Unsupported Bruno variable type.')
+    if (row.secret && (scope || value)) fail('Use empty environment secret references only.')
+    if (scope) {
+      line(value)
+      if (scope !== 'request' && value.includes('{{')) fail('Unsupported inherited variable expression.')
+      entry.scope = scope
+    }
+    entry.secret = row.secret === true
+    return entry
+  })
+}
+
+function readCode(target, data, scope) {
+  const vars = object(data.vars ?? {}, ['req', 'res'])
+  if (!empty(vars.res)) fail('Post-response variables are unsupported.')
+  const rows = variables(vars.req ?? [], scope)
+  if (rows.length || scope !== 'request') target.variables = rows
+  const script = object(data.script ?? {}, ['req', 'res'])
+  const pre = text(script.req ?? '')
+  const post = text(script.res ?? '')
+  const tests = text(data.tests ?? '')
+  if (pre || post || tests) target.scripts = { pre, post, tests }
+}
+function writeCode(source, scope) {
+  const scripts = object(source.scripts ?? {}, ['pre', 'post', 'tests'])
+  const req = variables(source.variables, scope).map(({ name, value, enabled }) =>
+    ({ name, value, enabled, local: false }))
+  return { vars: { req, res: [] }, script: { req: text(scripts.pre ?? ''), res: text(scripts.post ?? '') },
+    tests: text(scripts.tests ?? '') }
+}
+
+function readRoot(target, root, scope) {
+  object(root, ['meta', 'docs', 'request'])
+  const meta = object(root.meta ?? {}, ['name', 'seq', 'tags'])
+  if (meta.name != null && meta.name !== target.name) fail('Conflicting Bruno names.')
+  if (scope === 'folder') {
+    if (meta.seq != null) {
+      if (target.seq && target.seq !== meta.seq) fail('Conflicting Bruno folder order.')
+      target.seq = sequence(meta.seq)
+    }
+    if (meta.tags != null) {
+      const tags = list(meta.tags).map(label)
+      if (target.tags.length && JSON.stringify(target.tags) !== JSON.stringify(tags)) fail('Conflicting folder tags.')
+      target.tags = tags
+    }
+  } else if (meta.seq != null || !empty(meta.tags)) fail('Collection tags or order are unsupported.')
+  const data = object(root.request ?? {}, ['headers', 'auth', 'script', 'tests', 'vars'])
+  const auth = object(data.auth ?? {}, ['mode'])
+  if (!empty(data.headers) || (auth.mode != null && auth.mode !== 'none' &&
+      !(scope === 'folder' && auth.mode === 'inherit'))) fail('Inherited authentication or headers are unsupported.')
+  if (root.docs != null && text(root.docs)) target.docs = root.docs
+  if (auth.mode === 'inherit') target.inherit = true
+  readCode(target, data, scope)
+}
+function writeRoot(source, scope) {
+  const root = { docs: text(source.docs ?? ''), request: { headers: [], auth: { mode: 'none' },
+    ...writeCode(source, scope) } }
+  if (scope === 'folder') {
+    if (source.inherit) root.request.auth.mode = 'inherit'
+    root.meta = { name: label(source.name), tags: list(source.tags).map(label) }
+    if (source.seq != null) root.meta.seq = sequence(source.seq)
+  }
+  return root
+}
+
+// Enabled query parameters are already in the URL. Keep its exact escaping,
+// duplicates and order. Never silently enable a disabled row on import.
+function activeParams(url) {
+  const index = url.indexOf('?')
+  if (index < 0 || index === url.length - 1) return []
+  return url.slice(index + 1).split('&').map(part => {
+    const at = part.indexOf('=')
+    return { name: label(at < 0 ? part : part.slice(0, at)), value: at < 0 ? '' : part.slice(at + 1),
+      enabled: true, type: 'query' }
+  })
+}
+function query(row) {
+  const item = pair(row, ['type'])
+  if (row.type != null && row.type !== 'query') fail('Path parameters are unsupported.')
+  line(item.value)
+  if (/^[~@]|[&=]/.test(item.name) || (item.enabled ? item.name.includes(':') : item.name.includes('\\'))) {
+    fail('Unsupported query parameter name.')
+  }
+  return item
+}
+function readParams(data, request) {
+  if (!empty(data.params) && !empty(data.query)) fail('Ambiguous query parameters.')
+  const params = list(empty(data.params) ? data.query ?? [] : data.params).map(query)
+  const active = params.filter(p => p.enabled)
+  const url = activeParams(request.url)
+  if (params.length && (active.length !== url.length ||
+      active.some((p, i) => p.name !== url[i].name || p.value !== url[i].value))) {
+    fail('Enabled query parameters must match the URL.')
+  }
+  const disabled = params.filter(p => !p.enabled)
+  if (disabled.length) request.query = disabled
+}
+
+function readRequest(item) {
+  const data = object(item.request, ['method', 'url', 'headers', 'params', 'query', 'body', 'auth',
+    'script', 'vars', 'tests', 'assertions', 'docs'])
+  const body = object(data.body ?? { mode: 'none' }, ['mode', 'json', 'text', 'graphql', 'xml',
+    'sparql', 'multipartForm', 'formUrlEncoded', 'file'])
+  const mode = body.mode
+  if (!['json', 'text', 'graphql', 'none'].includes(mode) ||
+      (mode === 'graphql') !== (item.type === 'graphql')) fail('Unsupported or mismatched Bruno request body.')
+  for (const key of Object.keys(body)) {
+    if (key !== 'mode' && key !== mode && !empty(body[key])) fail('Inactive Bruno request body data.')
+  }
+  const request = { name: item.name, method: line(data.method).toUpperCase(), url: line(data.url),
+    headers: list(data.headers).map(row => pair(row)), bodyType: mode, body: '' }
+  if (mode === 'graphql') {
+    const graphql = object(body.graphql, ['query', 'variables'])
+    request.body = text(graphql.query ?? '')
+    request.graphqlVariables = text(graphql.variables ?? '')
+  } else if (mode !== 'none') request.body = text(body[mode])
+  const auth = object(data.auth ?? { mode: 'none' }, ['mode', 'basic', 'bearer'])
+  if ((auth.mode !== 'basic' && auth.basic != null) || (auth.mode !== 'bearer' && auth.bearer != null)) {
+    fail('Inactive Bruno authentication data.')
+  }
+  if (auth.mode === 'inherit') request.inherit = true
+  else if (auth.mode === 'basic' || auth.mode === 'bearer') {
+    const keys = auth.mode === 'basic' ? ['username', 'password'] : ['token']
+    request.auth = { type: auth.mode, ...object(auth[auth.mode], keys) }
+  } else if (auth.mode !== 'none') fail('Unsupported Bruno authentication.')
+  if (data.docs != null && text(data.docs)) request.docs = data.docs
+  readCode(request, data, 'request')
+  readParams(data, request)
+  const assertions = list(data.assertions ?? []).map(row => pair(row))
+  if (assertions.length) {
+    if (assertions.some(a => /^~|:/.test(a.name))) invalid()
+    request.assertions = parseAssertions(assertions.map(a => '  ' + (a.enabled ? '' : '~') + a.name + ': ' + line(a.value)))
+  }
+  if (validateRequest(request, true).bodyType !== mode) invalid()
+  return request
+}
+
+function writeRequest(request) {
+  object(request, ['name', 'path', '_source', 'method', 'url', 'headers', 'body', 'bodyType',
+    'graphqlVariables', 'auth', 'inherit', 'query', 'scripts', 'variables', 'docs', 'assertions'])
+  const { method, url, headers, body, bodyType, graphqlVariables, auth, inherit } = validateRequest(request, true)
+  if (auth) object(auth, auth.type === 'basic' ? ['type', 'username', 'password'] : ['type', 'token'])
+  const payload = { mode: bodyType, formUrlEncoded: [], multipartForm: [], file: [] }
+  if (bodyType === 'graphql') payload.graphql = { query: body, variables: graphqlVariables ?? '' }
+  else if (bodyType !== 'none') payload[bodyType] = body
+  if (auth && inherit) invalid()
+  const credentials = { mode: auth?.type ?? (inherit ? 'inherit' : 'none') }
+  if (auth?.type === 'basic') credentials.basic = { username: auth.username, password: auth.password }
+  if (auth?.type === 'bearer') credentials.bearer = { token: auth.token }
+  const params = activeParams(url)
+  for (const row of list(request.query)) {
+    if (row?.enabled !== false) fail('Put enabled query parameters in the URL.')
+    params.push({ ...query(row), type: 'query' })
+  }
+  return { method, url, headers: headers.map(row => pair(row)), params, body: payload, auth: credentials,
+    ...writeCode(request, 'request'), docs: text(request.docs ?? ''),
+    assertions: list(request.assertions).map(row => pair(row)) }
+}
+
+function readItems(items, depth = 0) {
+  if (depth > 32) fail('Bruno folder nesting is too deep.')
+  let next = 1
+  return list(items).map(item => {
+    object(item, ['type', 'name', 'seq', 'tags', 'uid', 'filename', 'pathname', 'request', 'items',
+      'root', 'settings', 'description', 'examples'])
+    if (!empty(item.examples) || !empty(item.description)) fail('Bruno examples or descriptions are unsupported.')
+    const result = { name: label(item.name), tags: list(item.tags ?? []).map(label) }
+    if (item.seq != null) result.seq = sequence(item.seq)
+    const settings = object(item.settings ?? {}, ['encodeUrl', 'timeout'])
+    if ((settings.encodeUrl ?? true) !== true || ![0, '0'].includes(settings.timeout ?? 0)) {
+      fail('Custom request settings are unsupported.')
+    }
+    if (item.type === 'folder') {
+      if (item.request != null) invalid()
+      readRoot(result, item.root ?? {}, 'folder')
+      result.items = readItems(item.items, depth + 1)
+    } else {
+      if (!['http', 'graphql'].includes(item.type)) fail('Expected HTTP or GraphQL requests.')
+      if (item.root != null || !empty(item.items)) invalid()
+      if (!result.seq) result.seq = next++
+      result.request = readRequest(item)
+    }
+    return result
+  })
+}
+function writeItems(items, depth = 0) {
+  if (depth > 32) fail('Bruno folder nesting is too deep.')
+  let next = 1
+  return list(items).map(item => {
+    const name = label(item?.name)
+    if (item.items !== undefined) {
+      object(item, ['name', 'items', 'tags', 'seq', 'scripts', 'docs', 'variables', 'inherit'])
+      const folder = { name, type: 'folder', root: writeRoot(item, 'folder'), items: writeItems(item.items, depth + 1) }
+      if (item.seq != null) folder.seq = sequence(item.seq)
+      return folder
+    }
+    object(item, ['name', 'tags', 'seq', 'request'])
+    if (!item.request || (item.request.name != null && item.request.name !== name)) invalid()
+    const request = writeRequest(item.request)
+    return { name, type: request.body.mode === 'graphql' ? 'graphql' : 'http',
+      tags: list(item.tags).map(label), seq: sequence(item.seq ?? next++), request }
+  })
+}
+
+export function readConfig(config, name) {
+  object(config, ['version', 'type', 'name', 'scripts', 'proxy', 'ignore', 'size', 'filesCount'])
+  if ((config.version ?? '1') !== '1' || (config.type ?? 'collection') !== 'collection' ||
+      (config.name ?? name) !== name) invalid()
+  if (list(config.ignore).some(pattern => !['node_modules', '.git'].includes(pattern))) {
+    fail('Custom collection ignore rules are unsupported.')
+  }
+  if (config.proxy != null) {
+    const p = object(config.proxy, ['enabled', 'protocol', 'port', 'hostname', 'auth', 'bypassProxy', 'inherit'])
+    const auth = object(p.auth ?? {}, ['enabled', 'username', 'password'])
+    if ((p.enabled !== false && p.inherit !== true) || p.enabled || p.hostname || p.port != null ||
+        p.bypassProxy || auth.enabled || auth.username || auth.password) fail('Custom proxy settings are unsupported.')
+  }
+  const flow = object(config.scripts ?? {}, ['flow']).flow ?? 'sandwich'
+  if (!['sandwich', 'sequential'].includes(flow)) fail('Unsupported script flow.')
+  return flow
+}
+
+export function importBruno(data) {
+  object(data, ['version', 'name', 'items', 'environments', 'root', 'brunoConfig', 'exportedUsing',
+    'exportedAt', 'uid', 'pathname', 'activeEnvironmentUid'])
+  if (data.version !== '1' || !Array.isArray(data.items)) invalid()
+  const name = label(data.name)
+  const result = { name, scriptFlow: readConfig(data.brunoConfig ?? {}, name), items: readItems(data.items) }
+  readRoot(result, data.root ?? {}, 'collection')
+  result.environments = list(data.environments).map(env => {
+    object(env, ['name', 'color', 'variables', 'uid'])
+    if (!Array.isArray(env.variables)) invalid()
+    return { name: label(env.name), color: line(env.color ?? ''), variables: variables(env.variables) }
+  })
+  return result
+}
+
+export function exportBruno(tree) {
+  object(tree, ['name', 'items', 'tags', 'scripts', 'docs', 'variables', 'scriptFlow', 'environments'])
+  if (!Array.isArray(tree.items)) invalid()
+  if (!empty(tree.tags)) fail('Collection tags are unsupported.')
+  const name = label(tree.name)
+  const environments = list(tree.environments).map(env => {
+    object(env, ['name', 'variables', 'color', 'path', '_source'])
+    if (!Array.isArray(env.variables)) invalid()
+    return { name: label(env.name), color: line(env.color ?? ''),
+      variables: variables(env.variables).map(row => ({ ...row, type: 'text' })) }
+  })
+  const data = { name, version: '1', items: writeItems(tree.items), environments,
+    root: writeRoot(tree, 'collection'), brunoConfig: { version: '1', name, type: 'collection',
+      ignore: ['node_modules', '.git'], scripts: { flow: tree.scriptFlow ?? 'sandwich' } } }
+  // Ensure the same representability checks cover both native and imported trees.
+  importBruno(data)
+  return data
+}

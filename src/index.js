@@ -19,7 +19,10 @@ function identity(value) { return value }
 function fail(error) { throw error }
 
 export function mount(gui, Component, options = {}) {
-  const host = scene(gui, options)
+  const { props = {}, ...windowOptions } = options
+  const host = scene(gui, windowOptions)
+  const initial = typeof props === 'function'
+    ? props({ chooseFile: host.chooseFile, chooseFolder: host.chooseFolder }) : props
   const context = {}
   let priority = NoEventPriority
   const renderer = reconciler({
@@ -68,7 +71,7 @@ export function mount(gui, Component, options = {}) {
     renderer.updateContainerSync(element, root, null, null)
     renderer.flushSyncWork()
   }
-  render(createElement(Component))
+  render(createElement(Component, initial))
   return host.open(fn => {
     renderer.flushSyncFromReconciler(fn)
     // A controlled input can reject an edit without scheduling a React commit.
