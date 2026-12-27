@@ -9,6 +9,54 @@ For an existing standalone Bruno request or a different deadline, run
 ./native --collection ./inventory --environment Local
 ```
 
+## Scripts and tests
+
+Open **Scripts** to edit **Pre request**, **Post response** and **Tests**.
+Inspect inherited code with **Next scope**. Return to the request and save
+to write the three blocks to its `.bru` file. Each block holds up to 65,535
+UTF-16 units. Scripts start disabled. A request with code stops before
+dispatch unless you choose **Enable scripts**. The runner requires a
+separate opt-in for its saved requests.
+
+![Test editor with inherited scopes](../docs/scripts-editor.png)
+
+Enable only trusted scripts. They can read variables, headers, responses and
+other runtime values, then place that information in outgoing requests.
+The destination origin must resolve from the original template without
+script changes. The [helper](../ci/script-host.c) embeds QuickJS 2025-09-13
+with no host modules, filesystem, network or Node bindings. Its JS heap is
+limited to 64 MiB. Each phase gets one second of execution, with a three-second
+process alarm and 4 MiB per pipe. These limits do not provide OS-level
+isolation for hostile code. Keep the verified helper next to the client.
+
+For example, use this in **Post response** for a JSON reply.
+
+```js
+bru.setVar('ticket', res.getBody().ticket)
+```
+
+In **Tests**, use a callback and inspect the results under **Checks**.
+
+```js
+test('created', () => expect(res.getStatus()).to.equal(201))
+test('has a ticket', async () => {
+  const value = await Promise.resolve(bru.getVar('ticket'))
+  expect(value).to.be.a('string')
+})
+```
+
+A later request with scripts enabled can reference `{{ticket}}`. Runtime
+variables take precedence over request variables and live in memory for the
+open collection. The [bridge](sandbox.js) exposes a subset of `bru`, `req`
+and `res`, with Chai and Bruno's [test collector](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-js/src/test.js).
+Pre-request scripts run from collection to request. Response scripts run
+before static assertions, then tests. The default sandwich flow runs response
+scripts and tests from request to collection. Set `scripts.flow` to
+`sequential` in `bruno.json` to keep the forward order in all three phases.
+Truncated replies fail response scripts and tests. Scripted subrequests,
+environment writes, packages, developer mode, console output and debugger
+support remain open. Only pass/fail flags enter saved history.
+
 ## Collections and environments
 
 Point `--collection` at a directory containing `bruno.json`. The sidebar
@@ -143,7 +191,7 @@ Use an existing regular UTF-8 `.bru` file up to 1 MiB with two-space
 indentation, a named `meta` block, one method block and optional
 headers, text, JSON or GraphQL body, docs, static assertions, auth and variables.
 A header name prefixed with `~` disables it. Unsupported blocks, inherited
-credentials, scripts and duplicate header names cause an error.
+credentials and duplicate header names cause an error.
 The adapter checks for external changes
 before replacing the file. Reopen the file to pick up external edits.
 URL and header fields allow 1,024 Unicode characters each. The body allows
@@ -154,7 +202,7 @@ The [HTTP adapter](http.js) returns redirects for inspection. TLS support
 depends on Nona 0.38.0. This check covers cleartext loopback HTTP only. The preview
 reads up to 32 KiB as UTF-8, marks larger responses as truncated and cancels
 the remaining stream. Embedded NUL bytes display as `\0`. Binary downloads,
-decompression, cookies, script execution, YAML and global environments are
+decompression, cookies, YAML and global environments are
 outside this preview. Request data and saved files can contain plaintext.
 
 Use `--trace` only with synthetic test data. Trace mode limits sends to
@@ -171,7 +219,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the ten files listed in the script to `client/upstream/` and checks
+downloads the 16 files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in

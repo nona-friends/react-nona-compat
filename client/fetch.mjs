@@ -5,6 +5,12 @@ const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
 const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
 const target = new URL('./upstream/', import.meta.url)
 const files = {
+  'packages/bruno-js/src/test.js': 'b864abc2a5ea9a04dda438959edc66cf5b93860578b251e3fb99becf633e3eed',
+  'packages/bruno-tests/collection/scripting/api/bru/setVar.bru': '21270b03352ed67a0bfc57c7a5dc737f033db4edfbbfda6d81f25dac1bc491c5',
+  'packages/bruno-tests/collection/scripting/api/bru/getVar.bru': '94625304cb0880cb60aa95119429671a6fa431929dfa30040b7b9bc32d10d06c',
+  'packages/bruno-tests/collection/scripting/api/req/setHeader.bru': '950280f1ebce6c2a2a14d5d55f37f63cc5108763e3e6129022aa55b12a8ba932',
+  'packages/bruno-tests/collection/scripting/api/req/getMethod.bru': '01f4b474089365b2b9bddf35cef81906a9d9d24567ca412f6ddce4fc4996f146',
+  'packages/bruno-tests/collection/scripting/api/res/getStatus.bru': '0c794957b3cd4ba6c413d6721ec376f237ed27adf9e6c0efb5672576a6a8755b',
   'packages/bruno-tests/collection/graphql/mutation.bru': '2b7924c6e18e83da86a84883f4c94f0f758fe5c959d848e7e1bca78d9701ac9d',
   'packages/bruno-tests/collection/graphql/spacex.bru': '79adfb0397bf66509f90486c11671e74fd62cb61bb11956c52b79e89500b26e7',
   'packages/bruno-app/src/utils/graphql/queryBuilder.js': '8b110cf1740bfdbed71cb33a76bfa25094512f8f9afe6529a06fea73fea60f21',

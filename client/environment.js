@@ -229,6 +229,18 @@ function resolver(environment, variables, requestRows) {
   return expand
 }
 
+// Establish the destination from the saved template before script overrides.
+// Path/query variables need not have been set yet (e.g. an earlier response id).
+export function originalOrigin(request, environment, variables) {
+  const expand = resolver(environment, variables, request.variables ?? [])
+  const authority = request.url.match(/^(?:https?:\/\/)?[^/?#]+/i)?.[0]
+  if (!authority) fail('Missing request origin.')
+  let url
+  try { url = new URL(expand(authority)) } catch { fail('Set the request origin outside scripts.') }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) fail('Invalid request origin.')
+  return url.origin
+}
+
 export function resolveRequest(request, environment = null, variables = []) {
   const expand = resolver(environment, variables, request.variables ?? [])
   const headers = []

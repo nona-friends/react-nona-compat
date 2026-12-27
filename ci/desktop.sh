@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+case ${SCENARIO:-all} in
+  all|demo|network|collection|graphql|scripts) ;;
+  *) echo 'Unknown GTK scenario' >&2; exit 2 ;;
+esac
 log=out/receipts
 mkdir -p "$log"
 if [[ ${1:-} != display ]]; then
@@ -13,7 +17,9 @@ tmp=$(mktemp -d "$PWD/out/session.XXXXXXXX")
 pid=''
 fixture=''
 graph=''
+script_service=''
 events=''
+timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .05; done'
 openbox >"$log/openbox.log" 2>&1 &
 wm=$!
 cleanup() {
@@ -22,8 +28,9 @@ cleanup() {
     scrot -o "$log/failure.png" || true
     if [[ -n "$events" ]]; then tail -40 "$events" || true; fi
     if [[ -n "$fixture" ]]; then tail -30 "$log/fixture.log" || true; fi
+    if [[ -n "$script_service" ]]; then tail -30 "$log/scripts-server.log" || true; fi
   fi
-  for process in "$pid" "$graph" "$fixture" "$wm"; do
+  for process in "$pid" "$script_service" "$graph" "$fixture" "$wm"; do
     if [[ -n "$process" ]]; then
       kill "$process" 2>/dev/null || true
       wait "$process" 2>/dev/null || true
@@ -114,7 +121,7 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == demo ]]; then
   close_app
   echo 'PASS GTK demo and clean exit'
 fi
-if [[ ${SCENARIO:-all} != demo && ${SCENARIO:-all} != graphql ]]; then
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == network || ${SCENARIO:-all} == collection ]]; then
   python3 -B -u ci/fixture.py "$tmp" >"$log/fixture.log" 2>&1 &
   fixture=$!
   timeout 15 bash -c 'until test -s "$1"; do kill -0 "$2" || exit 1; sleep .05; done' _ "$tmp/url" "$fixture"
@@ -126,4 +133,7 @@ if [[ ${SCENARIO:-all} != demo && ${SCENARIO:-all} != graphql ]]; then
 fi
 if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == graphql ]]; then
   source ci/graphql.sh
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == scripts ]]; then
+  source ci/scripts.sh
 fi

@@ -1,6 +1,6 @@
 // Desktop BRU discovery, pinned to usebruno/bruno 67a5b48.
 // See packages/bruno-electron/src/{utils/mount,services/mount/tree-builder}.js.
-import { readBruSource } from './bru.js'
+import { isScriptBlock, readBruSource, readScripts } from './bru.js'
 import { getEffectiveTags } from './upstream/packages/bruno-common/src/tags/index.ts'
 
 const fs = process.getBuiltinModule('node:fs')
@@ -72,7 +72,7 @@ function ignoreRules(patterns) {
 function scan(source) {
   const blocks = new Map()
   const lines = source.replace(/^\ufeff/, '').split(/\r?\n/)
-  let malformed = false
+  let malformed = lines.some(line => /[\0\r]/.test(line))
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i].trim()) continue
     const match = /^([a-z][a-z0-9:-]*)[ \t]*\{[ \t]*$/.exec(lines[i])
@@ -81,12 +81,15 @@ function scan(source) {
       continue
     }
     const start = i
+    const script = isScriptBlock(match[1])
+    if (script && (!lines[i].endsWith('{') || lines[i + 1] === '')) malformed = true
     while (++i < lines.length && lines[i] !== '}') {
       if (lines[i] && !lines[i].startsWith('  ')) malformed = true
     }
     if (blocks.has(match[1]) && match[1] === 'meta') invalid('Ambiguous Bruno metadata.')
     if (i === lines.length || blocks.has(match[1])) malformed = true
-    blocks.set(match[1], lines.slice(start + 1, i).filter(line => line.trim()))
+    const rows = lines.slice(start + 1, i)
+    blocks.set(match[1], script ? rows : rows.filter(line => line.trim()))
   }
   const meta = Object.create(null)
   const labels = []
@@ -117,7 +120,7 @@ function scan(source) {
     seq: Number.isSafeInteger(seq) && seq > 0 ? seq : undefined }
 }
 
-function inherit(file, parent, scope) {
+function inherit(file, parent, scope, fallbackName) {
   if (!file) return parent
   try {
     const item = scan(readBruSource(file))
@@ -125,7 +128,7 @@ function inherit(file, parent, scope) {
     let blockedReason = parent.blockedReason
     if (item.malformed) blockedReason = unsupported
     for (const [key, lines] of item.blocks) {
-      if (key === 'meta' || key === 'docs') continue
+      if (key === 'meta' || key === 'docs' || isScriptBlock(key)) continue
       if (key === 'auth' && lines.length <= 1) {
         const auth = lines[0]?.trim()
         if (!auth || /^mode\s*:\s*none$/.test(auth)) continue
@@ -152,9 +155,14 @@ function inherit(file, parent, scope) {
       }
     }
     const tags = scope === 'folder' ? getEffectiveTags(item.tags, parent.tags) : []
-    return { name: item.name, seq: item.seq, tags, variables: Array.from(variables.values()), blockedReason }
+    const local = readScripts(kind => item.blocks.get(kind))
+    const name = validName(item.name) ? item.name : fallbackName
+    // Keep each scope separate, in collection-to-request order. Bruno's
+    // sandwich flow reverses only the post-response and test phases.
+    const scripts = local ? [...(parent.scripts || []), { scope, name, ...local }] : parent.scripts
+    return { name, seq: item.seq, tags, variables: Array.from(variables.values()), scripts, blockedReason }
   } catch {
-    return { variables: parent.variables, blockedReason: unsupported }
+    return { variables: parent.variables, scripts: parent.scripts, blockedReason: unsupported }
   }
 }
 
@@ -181,12 +189,15 @@ function discover(directory) {
   const stat = fs.lstatSync(root)
   if (!stat.isDirectory() || stat.isSymbolicLink()) invalid('Choose a directory without links.')
   const config = configAt(root)
+  // packages/bruno-electron/src/ipc/network/prepare-request.js, mergeScripts.
+  const scriptFlow = config.scripts?.flow === 'sequential' ? 'sequential' : 'sandwich'
   const ignored = ignoreRules(config.ignore)
   const result = { name: config.name, directory: root, requests: [], environments: [], skipped: 0 }
   const configured = (config.proxy && !config.proxy.inherit) ||
     (config.clientCertificates?.enabled && config.clientCertificates.certs?.length !== 0) ||
     config.headers || config.auth || config.vars
   const base = { variables: [], blockedReason: configured ? 'Unsupported bruno.json transport settings.' : '' }
+  let collectionVariables
 
   function visit(folder, relative, parent) {
     const names = fs.readdirSync(folder).sort()
@@ -194,7 +205,8 @@ function discover(directory) {
     const present = file => names.includes(file) && !ignored.matches(relative ? relative + '/' + file : file)
     const hasControl = relative !== 'environments' && present(control)
     let scope = inherit(hasControl ? path.join(folder, control) : null, parent,
-      relative ? 'folder' : 'collection')
+      relative ? 'folder' : 'collection', relative ? path.basename(folder) : config.name)
+    if (!relative) collectionVariables = scope.variables
     const alternatives = relative ? ['folder.yml', 'folder.yaml'] :
       ['collection.yml', 'collection.yaml', 'opencollection.yml']
     if (alternatives.some(present)) {
@@ -243,6 +255,8 @@ function discover(directory) {
         entries.push({ name: item.name, relative: rel, path: full, seq: item.seq ?? 1,
           directory: root, revision: revision(source),
           type: item.type, tags: getEffectiveTags(item.tags, scope.tags),
+          ...(scope.scripts ? { scripts: scope.scripts, scriptFlow } : {}),
+          ...(collectionVariables.length ? { collectionVariables } : {}),
           variables: scope.variables, blockedReason: scope.blockedReason })
       } catch {
         result.skipped++

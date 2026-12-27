@@ -108,7 +108,7 @@ try {
   for (const bad of [
     source.replace('type: graphql', 'type: http'), source.replace('body: graphql', 'body: json'),
     source.replace('timeout: 0', 'timeout: 100'), source + '\r\nbody:graphql:vars {\r\n  {}\r\n}',
-    source + '\r\nscript:pre-request {\r\n  throw Error()\r\n}'
+    source + '\r\nscript:unsupported {\r\n  throw Error()\r\n}'
   ]) {
     writeFileSync(path, bad)
     assert.throws(() => loadRequest(path, options), rejected)

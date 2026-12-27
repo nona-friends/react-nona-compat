@@ -9,7 +9,14 @@ Open a GraphQL schema, build a nested operation with Bruno's original
 query builder and edit JSON variables. See [GraphQL](client/README.md#graphql).
 Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
-OpenCollection YAML, scripts, OAuth, import/export and other protocols.
+OpenCollection YAML, the remaining script APIs, OAuth, import/export and other protocols.
+
+Use [Scripts](client/README.md#scripts-and-tests) to edit request scripts and
+run JavaScript tests with Chai. The runner can pass a response value to later
+requests. The [GTK scenario](ci/scripts.sh) checks the wire data and shows
+both passing and failing results.
+
+![Response assertions and JavaScript checks in the native request editor](docs/scripts-checks.png)
 
 ![An edited collection with a real HTTP 201 response in GTK](docs/collection.png)
 
@@ -56,7 +63,8 @@ sha256sum -c SHA256SUMS
 ./native
 ```
 
-The executable needs no Node.js, browser, Electron or developer tools.
+Keep `native` and `bruno-script` together. Both are Linux executables.
+They need no Node.js, browser, Electron or developer tools.
 Use `./native --collection ./inventory --environment Local` for a collection,
 `./native --request ./example.bru` for a standalone request or
 `./native --demo` for the old offline inspector. Reserve `--trace` for
@@ -70,13 +78,16 @@ keep response bodies in plain text. See the [storage limits](client/README.md#re
 ## Build from source
 
 Use Node.js 26.9.0 for the build, npm and the published Linux x64 Nona 0.38.0
-SDK on PATH. Only the last two commands require the SDK or GTK.
+SDK on PATH. Building the script helper on Ubuntu requires a C compiler,
+libc headers, curl, xz-utils, Python 3 and Bash.
 
 ```sh
 npm ci
 npm run prepare:client
 npm test
 npm run test:consumer
+bash ci/script-host.sh
+node client/scripts.test.mjs
 nona build out/client.js --target linux-x64 -o out/native
 ./out/native
 ```

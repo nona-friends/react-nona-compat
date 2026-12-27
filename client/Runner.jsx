@@ -15,7 +15,8 @@ function describe(result) {
   return failed.length ? 'Failed · ' + failed[0].name : checks.length + ' passed'
 }
 
-export default function Runner({ entries, timeout, trace, environment, drafts, onClose }) {
+export default function Runner({ entries, timeout, trace, environment, drafts, runtime, onClose }) {
+  const [enabled, setEnabled] = useState(false)
   const [include, setInclude] = useState('')
   const [exclude, setExclude] = useState('')
   const [count, setCount] = useState('1')
@@ -63,7 +64,7 @@ export default function Runner({ entries, timeout, trace, environment, drafts, o
     let total = 0
     try {
       const state = await runCollection(selected, {
-        environment, iterations: +count, delay: +delay, stopOnFailure,
+        environment, iterations: +count, delay: +delay, stopOnFailure, enabled, runtime,
         signal: controller.signal, timeout, trace
       }, result => {
         if (current.current !== controller) return
@@ -86,9 +87,13 @@ export default function Runner({ entries, timeout, trace, environment, drafts, o
   return <column>
     <row>
       <text heading>Collection runner</text>
+      <button disabled={busy} onClick={() => { setEnabled(!enabled); reset() }}>
+        {enabled ? 'Disable scripts' : 'Enable scripts'}
+      </button>
       <button disabled={busy} onClick={onClose}>Back to request</button>
     </row>
-    <text hint>Use comma-separated tags. A matching exclusion takes precedence over inclusion.</text>
+    <text hint>{enabled ? 'Trusted scripts can read variables and responses and modify outgoing requests.'
+      : 'Use comma-separated tags. Enable scripts only for trusted collections.'}</text>
     <row>
       <text width={78}>Include</text>
       <input aria-label="Include tags" value={include} disabled={busy}

@@ -8,6 +8,9 @@ const methods = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options']
 const reserved = ['host', 'content-length', 'transfer-encoding', 'connection',
   'keep-alive', 'proxy-connection', 'te', 'trailer', 'upgrade', 'expect']
 const maxBytes = 1024 * 1024
+const scriptKinds = { pre: 'script:pre-request', post: 'script:post-response', tests: 'tests' }
+const scriptBlocks = Object.values(scriptKinds)
+export const isScriptBlock = kind => scriptBlocks.includes(kind)
 
 function fail(code, message) {
   const error = new Error(message)
@@ -25,13 +28,34 @@ export function checkEditorText(value, multiline = false) {
     invalid('Expected valid Unicode text without NUL characters.')
   }
   if (multiline) {
-    if (value.length > 65535) unsupported('Request body exceeds 65535 UTF-16 units.')
+    if (value.length > 65535) unsupported('Multiline text exceeds 65535 UTF-16 units.')
   } else {
     if (/[\r\n]/.test(value)) invalid('Expected a single-line field.')
     if (value.length > 2048 || (value.length > 1024 && Array.from(value).length > 1024)) {
       unsupported('URL and header fields are limited to 1024 characters each.')
     }
   }
+}
+
+// Request, collection and folder scripts share Bruno's v2 text-block grammar.
+// Preserve blank lines and remove exactly one indentation level (src/utils.js).
+function checkScript(text) {
+  checkEditorText(text, true)
+  if (text.includes('\r')) invalid('Use LF line endings in scripts.')
+}
+
+export function readScripts(rowsFor) {
+  const scripts = { pre: '', post: '', tests: '' }
+  let found = false
+  for (const [field, kind] of Object.entries(scriptKinds)) {
+    const rows = rowsFor(kind)
+    if (!rows) continue
+    found = true
+    const text = rows.map(line => line.replace(/^  /, '')).join('\n')
+    checkScript(text)
+    scripts[field] = text
+  }
+  return found ? scripts : undefined
 }
 
 function decodeSource(bytes) {
@@ -192,12 +216,14 @@ function parse(path, source, options) {
       : ['body:json', 'body:text', 'body:graphql'].includes(kind) ? 'body'
       : kind === 'body:graphql:vars' ? 'graphqlVars'
       : ['auth:basic', 'auth:bearer'].includes(kind) ? 'auth' : kind
-    if (key === kind && !['meta', 'headers', 'docs', 'vars:pre-request', 'assert', 'settings'].includes(key)) {
-      unsupported('This request contains unsupported blocks, settings or scripts.')
+    if (key === kind && !isScriptBlock(key) &&
+        !['meta', 'headers', 'docs', 'vars:pre-request', 'assert', 'settings'].includes(key)) {
+      unsupported('This request contains unsupported .bru blocks.')
     }
     if (blocks[key]) invalid('Duplicate .bru block.')
-    if ((key === 'body' || key === 'graphqlVars') && (!lines[i].endsWith('{') || lines[i + 1] === '')) {
-      unsupported('Use a body opener without trailing spaces and indent blank body lines.')
+    if ((key === 'body' || key === 'graphqlVars' || isScriptBlock(key)) &&
+        (!lines[i].endsWith('{') || lines[i + 1] === '')) {
+      unsupported('Use an opener without trailing spaces and indent blank text lines.')
     }
     const start = i
     while (++i < lines.length && lines[i] !== '}') {
@@ -262,6 +288,8 @@ function parse(path, source, options) {
   }
   if (auth) request.auth = auth
   if (blocks.assert) request.assertions = parseAssertions(blocks.assert.rows)
+  const scripts = readScripts(kind => blocks[kind]?.rows)
+  if (scripts) request.scripts = scripts
   if (inherited) request.inherit = true
   if (blocks['vars:pre-request']) {
     request.variables = []
@@ -291,6 +319,32 @@ function render(document, edits) {
     const block = blocks[key]
     if (block) updates.push({ index: block.start, size: block.end - block.start + 1, rows })
     else if (rows.length) updates.push({ index: after.end + 1, size: 0, rows: ['', ...rows] })
+  }
+  if (edits.scripts !== undefined) {
+    const scripts = edits.scripts
+    if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts) ||
+        Object.keys(scripts).some(field => !Object.hasOwn(scriptKinds, field))) {
+      invalid('Expected pre-request, post-response and test scripts.')
+    }
+    // Missing fields preserve existing code. Only an explicit empty string
+    // deletes a script. Indent every line, including blank lines and lone "}".
+    let after = blocks.request
+    for (const [key, block] of Object.entries(blocks)) {
+      if (!isScriptBlock(key) && key !== 'docs' && key !== 'settings' && block.end > after.end) after = block
+    }
+    for (const [field, kind] of Object.entries(scriptKinds)) {
+      const block = blocks[kind]
+      if (block) after = block
+      if (!Object.hasOwn(scripts, field)) continue
+      const text = scripts[field]
+      checkScript(text)
+      if (text === (request.scripts?.[field] ?? '')) continue
+      const rows = text.split('\n').map(line => '  ' + line)
+      if (!text) replace(kind, [])
+      else if (block) updates.push({ index: block.start + 1, size: block.rows.length, rows })
+      // Later insertions at the same point are applied first.
+      else updates.unshift({ index: after.end + 1, size: 0, rows: ['', kind + ' {', ...rows, '}'] })
+    }
   }
   if ((bodyType === 'graphql') !== (request.bodyType === 'graphql')) {
     const type = bodyType === 'graphql' ? 'graphql' : 'http'

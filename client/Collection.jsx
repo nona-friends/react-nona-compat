@@ -99,6 +99,7 @@ export default function Collection({ directory, preferred, timeout, trace, histo
   const [first, setFirst] = useState(0)
   const [note, setNote] = useState('')
   const [drafts] = useState(() => new Map())
+  const [runtime] = useState(() => new Map())
   if (loaded.error) return <text>{loaded.error}</text>
   const { name, environments, skipped } = loaded.collection
   const filter = query.toLowerCase().trim()
@@ -157,10 +158,10 @@ export default function Collection({ directory, preferred, timeout, trace, histo
     <column>
       {!!note && <text>{note}</text>}
       {runner ? <Runner entries={matches} environment={environment} trace={trace} timeout={timeout}
-        drafts={drafts} onClose={() => setRunner(false)} />
+        runtime={runtime} drafts={drafts} onClose={() => setRunner(false)} />
         : editing ? <Variables environment={environment} onClose={() => setEditing(false)}
         onSave={saved => { setEnvironment(saved); setEditing(false); setNote('Environment saved') }} />
-        : active ? <Request key={active.path} entry={active} path={active.path} drafts={drafts}
+          : active ? <Request key={active.path} entry={active} path={active.path} drafts={drafts} runtime={runtime}
           environment={environment} timeout={timeout} trace={trace} onSaved={saved} historyPath={historyPath} />
           : <text>No requests in this collection.</text>}
     </column>

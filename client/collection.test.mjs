@@ -90,11 +90,12 @@ try {
   ])
   assert.equal(listing.requests[1].variables.find(v => v.name === 'team').value, 'child')
   assert.equal(listing.requests[4].variables.find(v => v.name === 'team').value, 'root')
+  assert.equal(listing.requests[0].collectionVariables.find(v => v.name === 'team').value, 'root')
 
   // Leave the files discoverable, but never send without required inherited behavior.
   for (const inherited of [
     'auth {\n  mode: bearer\n}\n', 'headers {\n  X-Required: token\n}\n',
-    'script:pre-request {\n  throw Error("never run")\n}\n',
+    'script:unsupported {\n  throw Error("never run")\n}\n',
     'vars:pre-request {\n  @number\n  amount: 10\n}\n',
     'vars:pre-request {\n  key: {{process.env.TOKEN}}\n}\n',
     'vars:pre-request {\n  malformed\n}\n', 'vars:pre-request {\n  unclosed: value\n'
@@ -109,7 +110,7 @@ try {
   assert.match(mixed.find(r => r.name === 'Alpha').blockedReason, /YAML/)
   assert.equal(mixed.find(r => r.name === 'Root').blockedReason, '')
   put('collection.bru', 'tests {\n  throw new Error()\n}\n')
-  assert.ok(loadCollection(dir).requests.every(row => row.blockedReason))
+  assert.ok(loadCollection(dir).requests.every(row => row.scripts[0].tests === 'throw new Error()'))
   put('collection.bru', '')
   config({ proxy: { inherit: false, enabled: true } })
   assert.ok(loadCollection(dir).requests.every(row => row.blockedReason))

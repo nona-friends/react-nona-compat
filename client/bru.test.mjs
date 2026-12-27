@@ -165,7 +165,7 @@ try {
     input.replace('X-Value: a:b', '// comment'),
     input.replace('X-Value: a:b', '@description("note")'),
     input + '\r\nsettings {\r\n  timeout: 5000\r\n}',
-    input + '\r\nscript:pre-request {\r\n  throw new Error("do not execute")\r\n}',
+    input + '\r\nscript:grpc:before-call-start {\r\n  throw new Error("do not execute")\r\n}',
     input + '\r\nget {\r\n  url: https://example.org\r\n}'
   ]) {
     writeFileSync(path, unsupported)

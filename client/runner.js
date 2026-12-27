@@ -1,9 +1,7 @@
 import isRequestTagsIncluded from './upstream/packages/bruno-common/src/tags/index.ts'
 import { loadRequest, readBruSource } from './bru.js'
 import { loadCollection, revision } from './collection.js'
-import { resolveRequest } from './environment.js'
-import { exchange, traceAllowed } from './http.js'
-import { evaluateAssertions } from './assertions.js'
+import { scriptedExchange } from './scripts.js'
 
 export function selectEntries(entries, include, exclude) {
   return entries.filter(entry => isRequestTagsIncluded(entry.tags || [], include, exclude))
@@ -22,7 +20,7 @@ function pause(milliseconds, signal) {
 }
 
 async function execute(entry, options) {
-  const { timeout, environment, signal, trace } = options
+  const { timeout, signal } = options
   const start = Date.now()
   const controller = new AbortController()
   const abort = () => controller.abort()
@@ -36,13 +34,11 @@ async function execute(entry, options) {
     if (entry.revision !== revision(source._source)) {
       return { ...failure('Request changed after selection.'), changed: true }
     }
-    const request = resolveRequest(source, environment, entry.variables)
-    if (trace && !traceAllowed(request)) return failure('Trace prohibits credentials or nonlocal targets.')
     signal?.addEventListener('abort', abort)
     timer = setTimeout(() => { expired = true; abort() }, timeout)
-    const result = await exchange(request, controller.signal, trace)
+    const result = await scriptedExchange(source, { ...options, entry, signal: controller.signal })
     if (expired) return failure('Request deadline elapsed', 'timeout')
-    const checks = evaluateAssertions(source.assertions || [], result)
+    const checks = result.checks
     const outcome = checks.every(check => check.passed) ? 'passed' : 'failed'
     return { outcome, status: result.status, elapsed: result.elapsed, checks }
   } catch (error) {
@@ -59,7 +55,7 @@ async function execute(entry, options) {
 // files in that order. A cancelled operation must never dispatch the next one.
 export async function runCollection(entries, {
   environment = null, iterations = 1, delay = 0, timeout = 15000,
-  stopOnFailure = false, signal, trace = false
+  stopOnFailure = false, signal, trace = false, enabled = false, runtime = new Map()
 }, onResult) {
   if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 1000 ||
       !Number.isSafeInteger(delay) || delay < 0 || delay > 300000 ||
@@ -77,7 +73,7 @@ export async function runCollection(entries, {
     if (entries.some(entry => JSON.stringify(current.get(entry.path)) !== JSON.stringify(entry))) return changed
     if (environment && readBruSource(environment.path) !== environment._source) return changed
   } catch { return changed }
-  const options = { environment, signal, trace, timeout }
+  const options = { environment, signal, trace, timeout, enabled, runtime }
   let immediate = 0
   for (let iteration = 1; iteration <= iterations; iteration++) {
     for (let index = 0; index < entries.length; index++) {

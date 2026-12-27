@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import Headers from './upstream/packages/bruno-app/src/components/ResponsePane/Timeline/TimelineItem/Common/Headers/index.js'
 import { checkEditorText, loadRequest, saveRequest } from './bru.js'
-import { exchange, traceAllowed } from './http.js'
-import { resolveRequest } from './environment.js'
-import { evaluateAssertions } from './assertions.js'
+import { scriptedExchange } from './scripts.js'
+import Scripts from './Scripts.jsx'
+import { displayText } from './http.js'
 import { revision } from './collection.js'
 import { appendHistory, loadHistory, saveHistory } from './history.js'
 import Schema from './Schema.jsx'
@@ -81,22 +81,10 @@ function useTransport(timeout, trace, historyPath, path) {
   }
   useLayoutEffect(() => () => stop(), [])
 
-  async function send(draft, environment, variables) {
+  async function send(draft, options) {
     if (active.current) return
     setConfirm(false)
     setIndex(-1)
-    let request
-    try {
-      request = resolveRequest(draft, environment, variables)
-      if (trace && !traceAllowed(request)) {
-        setStatus('Trace requires a loopback URL and synthetic data without credentials.')
-        return
-      }
-    } catch (error) {
-      setStatus(fileError(error))
-      return
-    }
-
     const job = { controller: new AbortController() }
     active.current = job
     setStatus('Sending')
@@ -104,9 +92,8 @@ function useTransport(timeout, trace, historyPath, path) {
       if (active.current === job) stop('Timed out')
     }, timeout)
     try {
-      const result = await exchange(request, job.controller.signal, trace)
+      const result = await scriptedExchange(draft, { ...options, signal: job.controller.signal, trace })
       if (active.current !== job) return
-      result.checks = evaluateAssertions(draft.assertions || [], result)
       const next = [result, ...history.slice(0, 4)]
       setHistory(next)
       // The opt-in applies only to new sends. Earlier session results stay
@@ -114,8 +101,9 @@ function useTransport(timeout, trace, historyPath, path) {
       if (saving) persist(result)
       setIndex(0)
       setStatus('Ready')
-    } catch {
-      if (active.current === job) setStatus('Network error')
+    } catch (error) {
+      if (active.current === job) setStatus(['BRU_INVALID', 'BRU_UNSUPPORTED'].includes(error?.code)
+        ? fileError(error) : 'Network error')
     } finally {
       clearTimeout(job.timer)
       if (active.current === job) active.current = null
@@ -127,6 +115,7 @@ function useTransport(timeout, trace, historyPath, path) {
 
 function Response({ transport }) {
   const { history, index, status, setIndex } = transport
+  const [details, setDetails] = useState(false)
   const [first, setFirst] = useState(0)
   const result = history[index]
   const total = result ? result.headers.length : 0
@@ -141,11 +130,16 @@ function Response({ transport }) {
     <column>
       <row>
         <text>{summary}</text>
+        {!!result?.checks.length && <button width={98} onClick={() => setDetails(!details)}>
+          {details ? 'Response' : 'Checks'}
+        </button>}
         <button width={90} disabled={status === 'Sending' || index + 1 >= history.length}
           onClick={() => setIndex(index + 1)}>Older</button>
         <button width={90} disabled={index < 1} onClick={() => setIndex(index - 1)}>Newer</button>
       </row>
-      {result && (
+      {result && details ? <textarea readOnly aria-label="Checks" height={248}
+        value={displayText(result.checks.map((c, i) => (c.passed ? 'PASS  ' : 'FAIL  ') +
+          (c.name || 'Check ' + (i + 1))).join('\n')).text} /> : result && (
         <row>
           <column>
             <row>
@@ -162,8 +156,11 @@ function Response({ transport }) {
   )
 }
 
-export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, onSaved, historyPath }) {
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath }) {
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
+  const [localRuntime] = useState(() => new Map())
+  const [scripts, setScripts] = useState(false)
+  const [enabled, setEnabled] = useState(false)
   const [authPanel, setAuthPanel] = useState(false)
   const [builder, setBuilder] = useState(false)
   const [vars, setVars] = useState(false)
@@ -242,6 +239,8 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     else edit({ auth: undefined })
   }
 
+  if (scripts) return <Scripts request={request} entry={entry} onText={onText} edit={edit}
+    enabled={enabled} toggle={() => setEnabled(!enabled)} back={() => setScripts(false)} />
   if (builder) return <Schema key={environment?.path || ''} request={request} environment={environment} variables={entry?.variables}
     timeout={timeout} trace={trace} close={() => setBuilder(false)}
     apply={patch => { edit(patch); setVars(false); setBuilder(false) }} />
@@ -250,6 +249,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
       <row>
         <text heading width={215}>{graphql ? 'Bruno   /   GraphQL' : 'Bruno   /   HTTP'}</text>
         <text>{note}</text>
+        <button width={110} disabled={busy} onClick={() => setScripts(true)}>Scripts</button>
         {path && <button width={104} onClick={save}>Save</button>}
       </row>
       <row>
@@ -258,7 +258,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         })}>{method}</button>
         <text width={42}>URL</text>
         <input aria-label="URL" value={request.url} onChange={onText(url => edit({ url }))} />
-        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request, environment, entry?.variables)}>
+        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request, { entry, environment, enabled, runtime: runtime || localRuntime })}>
           {busy ? 'Cancel' : 'Send'}
         </button>
       </row>
