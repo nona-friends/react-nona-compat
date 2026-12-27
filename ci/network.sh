@@ -1,18 +1,3 @@
-# Sourced by the desktop driver with an independent loopback fixture.
-fixture_ready() {
-  local marker=$1
-  for _ in {1..100}; do
-    if [[ -s "$tmp/failed" ]]; then
-      cat "$tmp/failed" >&2
-      return 1
-    fi
-    if [[ -s "$tmp/$marker" ]]; then return 0; fi
-    sleep .03
-  done
-  echo "Missing server receipt $marker" >&2
-  return 1
-}
-
 launch live --request "$tmp/request.bru" --timeout 3000
 expect 'Loaded'
 input 'edited:42' 'Header value'

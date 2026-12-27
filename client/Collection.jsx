@@ -1,0 +1,168 @@
+import { useState } from 'react'
+import { loadCollection } from './collection.js'
+import { loadEnvironment, saveEnvironment } from './environment.js'
+import { checkEditorText } from './bru.js'
+import Request, { fileError } from './Request'
+import Runner from './Runner.jsx'
+
+const pageSize = 7
+
+function open(directory, preferred) {
+  try {
+    const collection = loadCollection(directory)
+    const current = preferred && collection.environments.find(item => item.name === preferred)
+    if (preferred && !current) return { error: 'The selected environment does not exist in this collection.' }
+    return { collection, environment: current ? loadEnvironment(current.path) : null }
+  } catch (error) {
+    return { error: fileError(error) }
+  }
+}
+
+function shorten(text, width) {
+  const chars = Array.from(text)
+  return chars.length > width ? chars.slice(0, width - 1).join('') + '…' : text
+}
+
+function Variables({ environment, onClose, onSave }) {
+  const [rows, setRows] = useState(environment.variables)
+  const [index, setIndex] = useState(0)
+  const [note, setNote] = useState('Changes take effect after Save environment.')
+  const row = rows[index]
+  function update(change) {
+    if (!row || row.secret) return
+    const next = rows.slice()
+    next[index] = { ...row, ...change }
+    try {
+      checkEditorText(next[index].name)
+      checkEditorText(next[index].value, true)
+      setRows(next)
+      setNote('Unsaved environment changes')
+    } catch (error) { setNote(fileError(error)) }
+  }
+  function remove() {
+    setRows(rows.filter((_, i) => i !== index))
+    setIndex(Math.max(0, index - 1))
+    setNote('Unsaved environment changes')
+  }
+  function add() {
+    setIndex(rows.length)
+    setRows([...rows, { name: '', value: '', enabled: true, secret: false }])
+    setNote('Unsaved environment changes')
+  }
+  function save() {
+    try {
+      onSave(saveEnvironment(environment.path, { ...environment, variables: rows }))
+    } catch (error) { setNote(fileError(error)) }
+  }
+  return <column>
+    <text heading>Environment   /   {shorten(environment.name, 64)}</text>
+    <text>{note}</text>
+    <row>
+      <text>Variable   /   {row ? index + 1 : 0} of {rows.length}</text>
+      <button width={110} disabled={!index} onClick={() => setIndex(index - 1)}>Previous</button>
+      <button width={90} disabled={index + 1 >= rows.length} onClick={() => setIndex(index + 1)}>Next</button>
+      <button width={100} onClick={add}>Add</button>
+      <button width={100} disabled={!row || row.secret} onClick={remove}>Remove</button>
+    </row>
+    {row && <column>
+      <text>Name</text>
+      <row>
+        <input aria-label="Variable name" disabled={row.secret} value={row.name}
+          onChange={e => update({ name: e.target.value })} />
+        <button width={126} disabled={row.secret} onClick={() => update({ enabled: !row.enabled })}>
+          {row.enabled ? 'Enabled' : 'Disabled'}
+        </button>
+      </row>
+      {row.secret ? <text>Secret reference. Values from Bruno's secret store are unavailable.</text>
+        : <column>
+          <text>Value   /   stored in plain text</text>
+          <textarea aria-label="Variable value" height={180} value={row.value}
+            onChange={e => update({ value: e.target.value })} />
+        </column>}
+    </column>}
+    <row>
+      <button width={190} onClick={save}>Save environment</button>
+      <button width={178} onClick={onClose}>Discard and return</button>
+    </row>
+  </column>
+}
+
+export default function Collection({ directory, preferred, timeout, trace }) {
+  const [loaded] = useState(() => open(directory, preferred))
+  const [environment, setEnvironment] = useState(loaded.environment)
+  const [envIndex, setEnvIndex] = useState(() => loaded.collection?.environments.findIndex(v => v.name === preferred) ?? -1)
+  const [runner, setRunner] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [active, setActive] = useState(loaded.collection?.requests[0])
+  const [requests, setRequests] = useState(loaded.collection?.requests || [])
+  const [query, setQuery] = useState('')
+  const [first, setFirst] = useState(0)
+  const [note, setNote] = useState('')
+  const [drafts] = useState(() => new Map())
+  if (loaded.error) return <text>{loaded.error}</text>
+  const { name, environments, skipped } = loaded.collection
+  const filter = query.toLowerCase().trim()
+  const matches = filter ? requests.filter(item =>
+    item.name.toLowerCase().includes(filter) || item.relative.toLowerCase().includes(filter)) : requests
+  const end = Math.min(first + pageSize, matches.length)
+  function cycleEnvironment() {
+    const index = envIndex + 1 < environments.length ? envIndex + 1 : -1
+    setEnvIndex(index)
+    const target = environments[index]
+    try {
+      const next = target ? loadEnvironment(target.path) : null
+      setEnvironment(next)
+      setNote('')
+    } catch (error) {
+      setEnvironment(null)
+      setNote(fileError(error))
+    }
+  }
+  function activate(item) {
+    setActive(item)
+    setNote('')
+  }
+  function saved(revision) {
+    const next = { ...active, revision }
+    setRequests(requests.map(entry => entry === active ? next : entry))
+    setActive(next)
+  }
+  return <row>
+    <column panel width={244}>
+      <text heading>{shorten(name, 18)}</text>
+      <text hint>Environment</text>
+      <row>
+        <button width="fill" disabled={runner || editing || !environments.length} onClick={cycleEnvironment}>
+          {environment ? shorten(environment.name, 16) : 'No environment'}
+        </button>
+        <button width={60} disabled={runner || editing || !environment} onClick={() => setEditing(true)}>Edit</button>
+      </row>
+      <text hint>Find a request or folder</text>
+      <input aria-label="Find request" value={query} disabled={runner}
+        onChange={event => { setQuery(event.target.value); setFirst(0) }} />
+      <row>
+        <text hint>{matches.length ? first + 1 : 0}–{end} / {matches.length}</text>
+        <button width={48} height={32} disabled={!first} onClick={() => setFirst(first - pageSize)}>‹</button>
+        <button width={48} height={32} disabled={end >= matches.length} onClick={() => setFirst(end)}>›</button>
+      </row>
+      {matches.slice(first, end).map(item =>
+        <button key={item.path} width="fill" disabled={runner || editing || item === active} onClick={() => activate(item)}>
+          {shorten(item.name, 24)}
+        </button>)}
+      {active && <text hint>{shorten(active.relative, 28)}</text>}
+      {!!skipped && <text hint>{skipped} skipped</text>}
+      <button width="fill" disabled={runner || editing || !matches.length}
+        onClick={() => { setNote(''); setRunner(true) }}>Collection runner</button>
+    </column>
+    <column>
+      {!!note && <text>{note}</text>}
+      {runner ? <Runner entries={matches} environment={environment} trace={trace} timeout={timeout}
+        drafts={drafts} onClose={() => setRunner(false)} />
+        : editing ? <Variables environment={environment} onClose={() => setEditing(false)}
+        onSave={saved => { setEnvironment(saved); setEditing(false); setNote('Environment saved') }} />
+        : active ? <Request key={active.path} entry={active} path={active.path} drafts={drafts}
+          environment={environment} timeout={timeout} trace={trace} onSaved={saved} />
+          : <text>No requests in this collection.</text>}
+    </column>
+  </row>
+}

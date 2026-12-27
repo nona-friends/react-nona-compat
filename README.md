@@ -3,17 +3,21 @@
 This preview runs a [Bruno HTTP client](client/README.md) in a
 native GTK window. It combines React 19.0.0, react-reconciler 0.31.0 and
 [Nona 0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0).
-Open an existing standalone `.bru` request or start with a blank editor.
-Send a real request, inspect the status, headers and body, or cancel a slow
-request. The [compatibility matrix](docs/compatibility.md) tracks the
-remaining work, including collections, authentication, scripts and other protocols.
+Open a `bruno.json` collection, an existing `.bru` request or a blank editor.
+Select an environment, edit template variables and send real HTTP requests.
+Run a selection by tag and inspect failed assertions. The
+[compatibility matrix](docs/compatibility.md) tracks remaining work, including
+OpenCollection YAML, scripts, OAuth, import/export and other protocols.
 
-![HTTP 201 response and a saved request in the native GTK window](docs/live.png)
+![An edited collection with a real HTTP 201 response in GTK](docs/collection.png)
 
 The [network check](ci/network.sh) runs a separate loopback HTTP service.
 It checks the bytes sent after an edit and restart, unique replies, a 422,
 cancellation, timeout, recovery and disconnection on close.
 It passed on Ubuntu 24.04 in WSL 1 with GTK 4.14.5 and Nona 0.38.0.
+The [collection check](ci/collection.sh) also verifies request and environment
+edits across restarts, scope precedence, Basic and Bearer authentication,
+tag filtering, assertion failures, stopping a run and cancelling during a delay.
 
 ## Earlier offline check
 
@@ -44,7 +48,8 @@ sha256sum -c SHA256SUMS
 ```
 
 The executable needs no Node.js, browser, Electron or developer tools.
-Use `./native --request ./example.bru` for an existing request or
+Use `./native --collection ./inventory --environment Local` for a collection,
+`./native --request ./example.bru` for a standalone request or
 `./native --demo` for the old offline inspector. Reserve `--trace` for
 synthetic local tests. Responses can contain sensitive data.
 
@@ -94,7 +99,7 @@ Call `await bundle('entry.jsx', 'app.js')` from a build script that imports
 above. `mount` returns an object with an idempotent `unmount()`.
 
 The host supports function components, hooks, keyed children, rows, columns,
-text, buttons, controlled inputs and multiline text views. A small subset of HTML tags maps to
+text, buttons, controlled inputs, masked password inputs and multiline text views. A small subset of HTML tags maps to
 native containers and labels. Inline button children flatten to a single
 label. There is no CSS engine, general DOM, hydration, portal or Suspense
 implementation. The sample replaces two SVG icons and the Electron shell.

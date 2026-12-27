@@ -2,7 +2,13 @@
 
 ## Progress since the initial inventory
 
-The [native HTTP editor](../client/README.md) and [GTK network test](../ci/network.sh) now cover a standalone file. A [separate HTTP server](../ci/fixture.py) checks the edited header, disabled row, encoded query and UTF-8 JSON after a restart. The native client shows distinct 201 and 422 responses, cancels during a response, times out before headers, recovers and disconnects on close. [File tests](../client/bru.test.mjs) additionally cover optimistic save conflicts, encodings and editor limits. These checks cover part of **First real request**. Collection loading, environment resolution, complete .bru syntax, protocol coverage and comparison against the upstream application remain open.
+The [native HTTP editor](../client/README.md) and [GTK network test](../ci/network.sh) cover a standalone file. A [separate HTTP server](../ci/fixture.py) checks the edited header, disabled row, encoded query and UTF-8 JSON after a restart. The native client shows distinct 201 and 422 responses, cancels during a response, times out before headers, recovers and disconnects on close. [File tests](../client/bru.test.mjs) cover optimistic save conflicts, encodings and editor limits.
+
+| Area | New partial evidence | Still open |
+| --- | --- | --- |
+| BRU collections | [Desktop test](../ci/collection.sh) opens a nested request, filters the list, retains a draft, writes changes and reopens the collection. [Loader tests](../client/collection.test.mjs) cover ignores, sorting and links. | Creation and restructuring, filesystem watching, YAML, complete BRU grammar and upstream comparisons. |
+| Variables and auth | The [service](../ci/inventory.py) checks inherited variables, environment selection, a numeric JSON substitution and actual Basic and Bearer headers. [Environment tests](../client/environment.test.mjs) exercise cycles, scope overrides, disabled rows, conflict handling and secret declarations. | Secret providers, global and runtime variables, inherited credentials, OAuth and other schemes. |
+| Assertions and runner | The desktop checks inherited tags, exclusions, iterations, assertion results, stop-on-failure and cancellation. [Runner tests](../client/runner.test.mjs) check ordering, deadlines and pending socket cleanup. [Operator tests](../client/assertions.test.mjs) exercise the static subset. | Reordering, datasets, scripts, dynamic values, complete tests and reports. |
 
 ## Baseline inventory
 

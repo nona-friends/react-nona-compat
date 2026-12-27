@@ -5,7 +5,7 @@ const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
 // to loopback and never follow redirects with caller-supplied headers.
 export function traceAllowed(request) {
   const host = new URL(request.url).hostname
-  return ['localhost', '127.0.0.1', '[::1]'].includes(host) &&
+  return !request.auth && ['localhost', '127.0.0.1', '[::1]'].includes(host) &&
     !request.headers.some(h => h.enabled && credentials.test(h.name))
 }
 
@@ -53,6 +53,13 @@ export async function readPreview(body) {
 
 export async function exchange(request, signal, trace) {
   const headers = request.headers.filter(h => h.enabled).map(h => [h.name, h.value])
+  const auth = request.auth
+  if (auth?.type === 'basic') {
+    const { Buffer } = process.getBuiltinModule('node:buffer')
+    headers.push(['Authorization', 'Basic ' + Buffer.from(auth.username + ':' + auth.password, 'utf8').toString('base64')])
+  } else if (auth?.type === 'bearer') {
+    headers.push(['Authorization', 'Bearer ' + auth.token])
+  }
   const body = request.bodyType === 'none' ? undefined : request.body
   if (body !== undefined && !headers.some(h => h[0].toLowerCase() === 'content-type')) {
     headers.push(['Content-Type', request.bodyType === 'json' ? 'application/json' : 'text/plain'])

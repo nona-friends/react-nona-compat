@@ -1,5 +1,7 @@
 // Bruno v2, pinned in fetch.mjs. See packages/bruno-lang/v2/src/bruToJson.js
 // and jsonToBru.js. Disk headers use "~", unlike the bulk editor's "//".
+import { parseAssertions } from './assertions.js'
+
 const fs = process.getBuiltinModule('node:fs')
 const methods = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options']
 const reserved = ['host', 'content-length', 'transfer-encoding', 'connection',
@@ -49,6 +51,13 @@ function decodeSource(bytes) {
   return source
 }
 
+export function readBruSource(path) {
+  try { return read(path) } catch (error) {
+    if (typeof error.code === 'string' && error.code.startsWith('BRU_')) throw error
+    fail('BRU_IO', 'Could not read the .bru file.')
+  }
+}
+
 function read(path) {
   if (typeof path !== 'string' || !path.endsWith('.bru') || path.includes('\0') || !path.isWellFormed()) {
     invalid('Choose an existing .bru file.')
@@ -79,24 +88,30 @@ function fields(lines, allowed) {
   return result
 }
 
-function check({ method, url, headers, body, bodyType }) {
+// Distinguish a source document with expressions from the literal HTTP input.
+// Never pass the interpolated copy to the file writer.
+const expression = /\{\{\s*[^{}\r\n]+?\s*\}\}/g
+
+function check({ method, url, headers, body, bodyType, auth }, template = false) {
   if (typeof method !== 'string' || !methods.includes(method.toLowerCase())) {
     unsupported('Unsupported HTTP method.')
   }
   checkEditorText(url)
-  if (!/^https?:\/\//i.test(url) || /[\s\\{}#]/.test(url)) {
-    invalid('Use an absolute HTTP(S) URL without variables or fragments.')
+  const target = template ? url.replace(expression, 'var') : url
+  if (/[\s\\{}#]/.test(target)) invalid('Invalid URL or unresolved variable.')
+  if (!template || target === url) {
+    if (!/^https?:\/\//i.test(url)) invalid('Use an absolute HTTP(S) URL.')
+    let parsed
+    try { parsed = new URL(url) } catch { invalid('Invalid request URL.') }
+    if (parsed.username || parsed.password) unsupported('Credentials in URLs are unsupported.')
   }
-  let parsed
-  try { parsed = new URL(url) } catch { invalid('Invalid request URL.') }
-  if (parsed.username || parsed.password) unsupported('Credentials in URLs are unsupported.')
   if (!Array.isArray(headers)) invalid('Expected header rows.')
   const seen = new Set()
   for (const row of headers) {
     checkEditorText(row?.name)
     checkEditorText(row?.value)
     if (typeof row.enabled !== 'boolean' || row.name.startsWith('~') ||
-        !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(row.name)) {
+        !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(template ? row.name.replace(expression, 'var') : row.name)) {
       invalid('Invalid header name or missing enabled flag.')
     }
     const key = row.name.toLowerCase()
@@ -107,34 +122,49 @@ function check({ method, url, headers, body, bodyType }) {
       unsupported('This header is managed by the HTTP transport.')
     }
     if (row.value !== row.value.trim() || /[^\t\x20-\x7e\x80-\xff]/.test(row.value) ||
-        row.value.includes('{{') || row.value.startsWith("'''")) {
-      unsupported('Use literal single-line header values without surrounding whitespace.')
+        (!template && row.value.includes('{{')) || row.value.startsWith("'''")) {
+      unsupported('Use single-line header values without surrounding whitespace.')
     }
   }
   checkEditorText(body, true)
-  if (body.includes('\r') || body.includes('{{')) {
-    unsupported('Use literal request bodies with LF line endings.')
+  if (body.includes('\r') || (!template && body.includes('{{'))) {
+    unsupported('Unresolved variable or unsupported line ending in body.')
   }
   if (!['none', 'json', 'text'].includes(bodyType)) unsupported('Unsupported body type.')
   if (bodyType !== 'none' && ['get', 'head'].includes(method.toLowerCase())) {
     unsupported('GET and HEAD requests cannot have a body.')
   }
-  if (bodyType === 'json') {
+  if (bodyType === 'json' && !(template && body.includes('{{'))) {
     try { JSON.parse(body) } catch { invalid('Invalid JSON request body.') }
+  }
+  if (auth) {
+    if (!['basic', 'bearer'].includes(auth.type)) unsupported('Unsupported authentication type.')
+    for (const field of auth.type === 'basic' ? ['username', 'password'] : ['token']) {
+      const value = auth[field]
+      checkEditorText(value)
+      if (value.trim() !== value || value.startsWith("'''") || (!template && value.includes('{{'))) {
+        invalid('Invalid authentication field.')
+      }
+    }
+    if (auth.type === 'basic' && auth.username.includes(':')) invalid('A Basic username cannot contain a colon.')
+    if (!template && auth.type === 'bearer' && !/^[!-~]+$/.test(auth.token)) invalid('Invalid bearer token.')
+    if (headers.some(h => h.enabled && h.name.toLowerCase() === 'authorization')) {
+      invalid('Use either the Authorization header or the authentication panel.')
+    }
   }
 }
 
 // Apply the editor's implicit body selector before either sending or saving.
-export function validateRequest(request) {
+export function validateRequest(request, template = false) {
   let bodyType = request.bodyType ?? 'none'
   if (request.body === '' && (bodyType === 'json' || ['GET', 'HEAD'].includes(request.method))) bodyType = 'none'
   if (request.body && bodyType === 'none') bodyType = 'text'
   const result = { ...request, bodyType }
-  check(result)
+  check(result, template)
   return result
 }
 
-function parse(path, source) {
+function parse(path, source, options) {
   const eol = source.includes('\r\n') ? '\r\n' : '\n'
   const bom = source.startsWith('\ufeff') ? '\ufeff' : ''
   const lines = source.slice(bom.length).split(eol)
@@ -142,13 +172,14 @@ function parse(path, source) {
   const blocks = Object.create(null)
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i].trim()) continue
-    const match = /^([a-z:]+)[ \t]*\{[ \t]*$/.exec(lines[i])
+    const match = /^([a-z:-]+)[ \t]*\{[ \t]*$/.exec(lines[i])
     if (!match) unsupported('Unsupported .bru syntax or comment.')
     const kind = match[1]
     const key = methods.includes(kind) ? 'request'
-      : ['body:json', 'body:text'].includes(kind) ? 'body' : kind
-    if (key === kind && !['meta', 'headers', 'docs'].includes(key)) {
-      unsupported('Only standalone HTTP requests without scripts, settings or extra blocks are supported.')
+      : ['body:json', 'body:text'].includes(kind) ? 'body'
+      : ['auth:basic', 'auth:bearer'].includes(kind) ? 'auth' : kind
+    if (key === kind && !['meta', 'headers', 'docs', 'vars:pre-request', 'assert'].includes(key)) {
+      unsupported('This request contains unsupported blocks, settings or scripts.')
     }
     if (blocks[key]) invalid('Duplicate .bru block.')
     if (key === 'body' && (!lines[i].endsWith('{') || lines[i + 1] === '')) {
@@ -162,10 +193,29 @@ function parse(path, source) {
     blocks[key] = { kind, start, end: i, rows: lines.slice(start + 1, i) }
   }
   if (!blocks.meta || !blocks.request) invalid('Missing metadata or request block.')
-  const meta = fields(blocks.meta.rows, ['name', 'type', 'seq'])
+  const rows = []
+  let inTags = false
+  for (const line of blocks.meta.rows) {
+    if (inTags) {
+      if (line.trim() === ']') inTags = false
+    } else if (/^tags\s*:\s*\[$/.test(line.trim())) inTags = true
+    else rows.push(line)
+  }
+  if (inTags) invalid('Unclosed tags list.')
+  const meta = fields(rows, ['name', 'type', 'seq'])
   if (!meta.name || (meta.type && meta.type !== 'http')) unsupported('Expected a named HTTP request.')
   const http = fields(blocks.request.rows, ['url', 'body', 'auth'])
-  if (http.auth !== undefined && http.auth !== 'none') unsupported('Only auth: none is supported.')
+  const authType = http.auth || 'none'
+  const inherited = authType === 'inherit' && options?.collection
+  if (!inherited && !['none', 'basic', 'bearer'].includes(authType)) {
+    unsupported('Unsupported auth. Open the collection for inherited settings.')
+  }
+  let auth
+  if (authType === 'basic' || authType === 'bearer') {
+    if (blocks.auth?.kind !== 'auth:' + authType) invalid('The auth setting must match its block.')
+    const keys = authType === 'basic' ? ['username', 'password'] : ['token']
+    auth = { type: authType, ...fields(blocks.auth.rows, keys) }
+  } else if (blocks.auth) unsupported('Inactive auth blocks cannot be edited safely.')
   const headers = []
   for (const line of blocks.headers?.rows || []) {
     if (!line.trim()) continue
@@ -182,13 +232,26 @@ function parse(path, source) {
   const body = (blocks.body?.rows || []).map(line => line.slice(2)).join('\n')
   const request = { path, name: meta.name, method: blocks.request.kind.toUpperCase(),
     url: http.url, headers, body, bodyType, _source: source }
-  check(request)
+  if (auth) request.auth = auth
+  if (blocks.assert) request.assertions = parseAssertions(blocks.assert.rows)
+  if (inherited) request.inherit = true
+  if (blocks['vars:pre-request']) {
+    request.variables = []
+    for (const line of blocks['vars:pre-request'].rows) {
+      if (!line.trim()) continue
+      const pair = /^  (~?)([\w.-]+):[ \t]*(.*)$/.exec(line)
+      if (!pair || pair[3].startsWith("'''")) unsupported('Unsupported request variable syntax.')
+      request.variables.push({ name: pair[2], value: pair[3].trim(), enabled: !pair[1],
+        secret: false, scope: 'request' })
+    }
+  }
+  check(request, true)
   return { request, blocks, lines, bom, eol }
 }
 
 function render(document, edits) {
   const { request, blocks, lines, bom, eol } = document
-  const { method, url, headers, body, bodyType } = validateRequest(edits)
+  const { method, url, headers, body, bodyType, auth } = validateRequest(edits, true)
 
   // Replace only edited blocks. Keep spacing, metadata, docs and unchanged
   // payloads verbatim, even if the original lacks a final newline.
@@ -198,8 +261,15 @@ function render(document, edits) {
     if (block) updates.push({ index: block.start, size: block.end - block.start + 1, rows })
     else updates.push({ index: blocks.request.end + 1, size: 0, rows: ['', ...rows] })
   }
-  if (method !== request.method || url !== request.url || bodyType !== request.bodyType) {
-    replace('request', [method.toLowerCase() + ' {', '  url: ' + url, '  body: ' + bodyType, '  auth: none', '}'])
+  const mode = auth?.type || (edits.inherit ? 'inherit' : 'none')
+  if (method !== request.method || url !== request.url || bodyType !== request.bodyType ||
+      mode !== (request.auth?.type || (request.inherit ? 'inherit' : 'none'))) {
+    replace('request', [method.toLowerCase() + ' {', '  url: ' + url, '  body: ' + bodyType, '  auth: ' + mode, '}'])
+  }
+  if (JSON.stringify(auth) !== JSON.stringify(request.auth)) {
+    replace('auth', !auth ? [] : ['auth:' + auth.type + ' {', ...(auth.type === 'basic'
+      ? ['  username: ' + auth.username, '  password: ' + auth.password]
+      : ['  token: ' + auth.token]), '}'])
   }
   if (body !== request.body || bodyType !== request.bodyType) {
     replace('body', !body ? [] :
@@ -217,19 +287,14 @@ function render(document, edits) {
   return bom + result.join(eol)
 }
 
-function transfer(path, edits) {
+export function replaceBruSource(path, source, next) {
   try {
-    const source = read(path)
-    if (edits && (edits.path !== path || edits._source !== source)) conflict()
-    const document = parse(path, source)
-    if (!edits) return document.request
-    const next = render(document, edits)
-    if (next === source) return document.request
+    if (read(path) !== source) conflict()
+    if (next === source) return
     if (!(fs.lstatSync(path).mode & 0o222)) fail('BRU_IO', 'The .bru file is read-only.')
     const bytes = new TextEncoder().encode(next)
     if (bytes.length > maxBytes) unsupported('The .bru file exceeds 1 MiB.')
     if (decodeSource(bytes) !== next) invalid('Invalid UTF-8 content.')
-    const saved = parse(path, next).request
     const temp = path + '.nona-save'
     fs.writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 })
     try {
@@ -239,16 +304,20 @@ function transfer(path, edits) {
       try { fs.unlinkSync(temp) } catch {}
       throw error
     }
-    return saved
   } catch (error) {
-    if (error.code === 'EEXIST' || (edits && error.code === 'ENOENT')) conflict()
+    if (error.code === 'EEXIST' || error.code === 'ENOENT') conflict()
     if (typeof error.code === 'string' && error.code.startsWith('BRU_')) throw error
-    fail('BRU_IO', edits ? 'Could not save the .bru file.' : 'Could not read the .bru file.')
+    fail('BRU_IO', 'Could not save the .bru file.')
   }
 }
 
-export function loadRequest(path) { return transfer(path, null) }
-export function saveRequest(path, request) {
+export function loadRequest(path, options) { return parse(path, readBruSource(path), options).request }
+export function saveRequest(path, request, options) {
   if (!request) invalid('Load a request before saving.')
-  return transfer(path, request)
+  if (request.path !== path || typeof request._source !== 'string') conflict()
+  const document = parse(path, request._source, options)
+  const next = render(document, request)
+  const saved = parse(path, next, options).request
+  replaceBruSource(path, request._source, next)
+  return saved
 }

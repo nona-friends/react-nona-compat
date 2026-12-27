@@ -86,7 +86,7 @@ try {
   for (const patch of [
     { method: 'GET' }, { method: 'TRACE' }, { body: 'bad JSON' },
     { url: 'https://secret:password@example.org' }, { url: 'file:///tmp/request' },
-    { url: 'https://{{host}}' }, { body: '{"key":"{{secret}}"}' },
+    { url: 'https://{{host}' }, { body: '{"key":' },
     { url: fullUrl + 'x' }, { url: prefix + '\ud800' }, { url: prefix + '\0' },
     { body: fullBody + 'x', bodyType: 'text' },
     { body: 'test\0', bodyType: 'text' }, { body: 'test\udfff', bodyType: 'text' },
@@ -102,6 +102,26 @@ try {
     assert.throws(() => saveRequest(path, { ...changed, ...patch }), rejected)
     assert.equal(read(), before)
   }
+  const templates = { ...changed, url: '{{base}}/v1', body: '{"name":"{{name}}","n":{{count}}}',
+    auth: { type: 'bearer', token: '{{key}}' }, headers: [
+      { name: 'X-{{suffix}}', value: '{{value}}', enabled: true }
+    ] }
+  assert.throws(() => validateRequest(templates), rejected)
+  const token = saveRequest(path, templates)
+  assert.deepEqual(loadRequest(path), token)
+  assert.match(read(), /auth:bearer \{\r\n  token: \{\{key\}\}/)
+  const basic = saveRequest(path, { ...token, auth: { type: 'basic', username: 'user', password: '{{password}}' } })
+  assert.deepEqual(loadRequest(path), basic)
+  assert.doesNotMatch(read(), /auth:bearer|\{\{key\}\}/)
+  assert.throws(() => saveRequest(path, { ...basic, auth: { ...basic.auth, username: 'bad:username' } }), rejected)
+  assert.throws(() => saveRequest(path, { ...basic, headers: [{ name: 'Authorization', value: 'test', enabled: true }] }), rejected)
+  const cleared = saveRequest(path, { ...basic, auth: undefined })
+  assert.equal(cleared.auth, undefined)
+  assert.doesNotMatch(read(), /auth:basic|password:/)
+  writeFileSync(path, read() + '\r\nvars:pre-request {\r\n  count: 3\r\n  ~off: disabled\r\n}')
+  assert.deepEqual(loadRequest(path).variables.map(v => [v.name, v.value, v.enabled, v.scope]),
+    [['count', '3', true, 'request'], ['off', 'disabled', false, 'request']])
+  writeFileSync(path, before)
   writeFileSync(temp, 'another writer')
   assert.throws(() => saveRequest(path, { ...changed, method: 'DELETE' }), { code: 'BRU_CONFLICT' })
   assert.equal(readFileSync(temp, 'utf8'), 'another writer')

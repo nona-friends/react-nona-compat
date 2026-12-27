@@ -58,6 +58,20 @@ launch() {
   expect ''
 }
 capture() { scrot -o "$log/$1.png"; }
+# Sourced by the desktop driver with an independent loopback fixture.
+fixture_ready() {
+  local marker=$1
+  for _ in {1..100}; do
+    if [[ -s "$tmp/failed" ]]; then
+      cat "$tmp/failed" >&2
+      return 1
+    fi
+    if [[ -s "$tmp/$marker" ]]; then return 0; fi
+    sleep .03
+  done
+  echo "Missing server receipt $marker" >&2
+  return 1
+}
 close_app() {
   xdotool key --clearmodifiers alt+F4
   wait "$pid"
@@ -91,7 +105,7 @@ input() {
   sleep .18
 }
 
-if [[ ${SCENARIO:-all} != network ]]; then
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == demo ]]; then
   launch demo --demo
   capture initial
   source ci/scenario.sh
@@ -103,7 +117,8 @@ if [[ ${SCENARIO:-all} != demo ]]; then
   python3 -B -u ci/fixture.py "$tmp" >"$log/fixture.log" 2>&1 &
   fixture=$!
   timeout 15 bash -c 'until test -s "$1"; do kill -0 "$2" || exit 1; sleep .05; done' _ "$tmp/url" "$fixture"
-  source ci/network.sh
+  if [[ ${SCENARIO:-all} != collection ]]; then source ci/network.sh; fi
+  if [[ ${SCENARIO:-all} != network ]]; then source ci/collection.sh; fi
   [[ -z "$pid" ]]
   kill -0 "$fixture"
   echo 'PASS GTK network and clean exit'

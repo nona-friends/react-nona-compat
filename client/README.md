@@ -6,7 +6,61 @@ For an existing standalone Bruno request or a different deadline, run
 
 ```sh
 ./native --request ./example.bru --timeout 10000
+./native --collection ./inventory --environment Local
 ```
+
+## Collections and environments
+
+Point `--collection` at a directory containing `bruno.json`. The sidebar
+lists nested requests in collection sequence and accepts a partial name or
+relative path. Switching requests retains edits in memory. Save before
+closing or running the collection. An unsupported request can appear in
+the list with an explanation when opened.
+
+Click **No environment** to cycle through `environments/*.bru`. Use **Edit**
+to change a name, value or enabled state. **Save environment** writes to
+the existing file. A conflicting disk change stops the save. Reopen the
+collection to pick up changes to its layout or inherited settings.
+
+Expressions such as `{{host}}/orders` are resolved when sending. The file keeps
+the original expressions. Enabled request variables override folder variables,
+then the environment, then collection defaults. JSON strings are escaped and
+unquoted variables must supply valid JSON values. Unsupported providers, cycles
+and unresolved references stop the send. Secret references stay read-only.
+Plain environment values are stored on disk as text.
+
+The **Auth** panel cycles through **Basic**, **Bearer** and **No auth**.
+It can use literal values or variables. The password and token fields mask
+input on screen. Saving literal credentials writes them into the request file.
+Choose an explicit Authorization header or the panel, never both.
+
+## Run a selection
+
+Filter by name or folder, then choose **Collection runner**. The runner
+uses Bruno's [upstream tag helpers](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-common/src/tags/index.ts).
+Include any matching tag and exclude all requests with a matching exclusion.
+Folder tags cascade to children. Review the selection before **Start run**.
+Every iteration sends real requests, including any writes. Requests run in
+sequence with an optional delay in milliseconds. **Stop run** cancels the
+active HTTP request or the wait before the next one.
+
+To require a status or response field, place a static assertion block in
+the request file. For example, a POST can require all three checks below.
+
+```text
+assert {
+  res.status: eq 201
+  res.body.reply: isString
+  res.headers["bruno-id"]: isDefined
+}
+```
+
+The [evaluator](assertions.js) handles literal comparisons, ranges, membership,
+length, containment and type checks. It rejects unsupported expressions.
+A truncated preview fails body assertions. HTTP errors are completed responses
+unless an assertion fails. Transport errors and timeouts fail the request.
+
+![A run stopped after the second iteration returned 422](../docs/runner.png)
 
 ## Make a request
 
@@ -34,10 +88,11 @@ For an existing standalone Bruno request or a different deadline, run
 
 The [file adapter](bru.js) handles a subset of Bruno v2 HTTP requests.
 Use an existing regular UTF-8 `.bru` file up to 1 MiB with two-space
-indentation, a named `meta` block, one method block and optional literal
-headers, text or JSON body and docs. A header name prefixed with `~`
-disables it. Unsupported blocks, inherited auth, templates and duplicate
-header names cause an error. The adapter checks for external changes
+indentation, a named `meta` block, one method block and optional
+headers, text or JSON body, docs, static assertions, auth and variables.
+A header name prefixed with `~` disables it. Unsupported blocks, inherited
+credentials, scripts and duplicate header names cause an error.
+The adapter checks for external changes
 before replacing the file. Reopen the file to pick up external edits.
 URL and header fields allow 1,024 Unicode characters each. The body allows
 65,535 UTF-16 code units. The adapter rejects invalid UTF-8 and NUL bytes.
@@ -47,7 +102,7 @@ The [HTTP adapter](http.js) returns redirects for inspection. TLS support
 depends on Nona 0.38.0. This check covers cleartext loopback HTTP only. The preview
 reads up to 32 KiB as UTF-8, marks larger responses as truncated and cancels
 the remaining stream. Embedded NUL bytes display as `\0`. Binary downloads,
-decompression, cookies, script execution and collection environments are
+decompression, cookies, script execution, YAML and global environments are
 outside this preview. Request data and saved files can contain plaintext.
 
 Use `--trace` only with synthetic test data. Trace mode limits sends to

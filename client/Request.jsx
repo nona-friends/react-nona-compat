@@ -1,25 +1,33 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import Headers from './upstream/packages/bruno-app/src/components/ResponsePane/Timeline/TimelineItem/Common/Headers/index.js'
-import { checkEditorText, loadRequest, saveRequest, validateRequest } from './bru.js'
+import { checkEditorText, loadRequest, saveRequest } from './bru.js'
 import { exchange, traceAllowed } from './http.js'
+import { resolveRequest } from './environment.js'
+import { evaluateAssertions } from './assertions.js'
+import { revision } from './collection.js'
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const emptyHeader = { name: '', value: '', enabled: true }
 const pageSize = 4
 
-function fileError(error) {
+export function fileError(error) {
   // Never surface raw filesystem errors, URLs or stack traces.
   return ['BRU_IO', 'BRU_INVALID', 'BRU_UNSUPPORTED', 'BRU_CONFLICT'].includes(error?.code)
     ? error.message : 'Could not open or update this request.'
 }
 
-function initial(path) {
+function initial(path, entry) {
   if (!path) return {
     request: { method: 'GET', url: '', headers: [], bodyType: 'none', body: '' },
     note: 'Scratch request'
   }
   try {
-    return { request: loadRequest(path), note: 'Loaded' }
+    if (entry?.blockedReason) return { note: entry.blockedReason }
+    const request = loadRequest(path, { collection: !!entry })
+    if (entry && revision(request._source) !== entry.revision) {
+      return { note: 'Request changed on disk. Reopen the collection.' }
+    }
+    return { request, note: 'Loaded' }
   } catch (error) {
     return { note: fileError(error) }
   }
@@ -43,12 +51,12 @@ function useTransport(timeout, trace) {
   }
   useLayoutEffect(() => () => stop(), [])
 
-  async function send(draft) {
+  async function send(draft, environment, variables) {
     if (active.current) return
     setIndex(-1)
     let request
     try {
-      request = validateRequest(draft)
+      request = resolveRequest(draft, environment, variables)
       if (trace && !traceAllowed(request)) {
         setStatus('Trace requires a loopback URL and synthetic data without credentials.')
         return
@@ -67,6 +75,7 @@ function useTransport(timeout, trace) {
     try {
       const result = await exchange(request, job.controller.signal, trace)
       if (active.current !== job) return
+      result.checks = evaluateAssertions(draft.assertions || [], result)
       setHistory(previous => [result, ...previous.slice(0, 4)])
       setIndex(0)
       setStatus('Ready')
@@ -89,7 +98,8 @@ function Response({ transport }) {
   const next = page + pageSize
   const summary = result
     ? 'HTTP ' + result.status + '   /   ' + result.method + '   /   ' + result.elapsed +
-      ' ms   /   ' + result.bytes + ' B' + (result.truncated ? ' (truncated)' : '')
+      ' ms   /   ' + result.bytes + ' B' + (result.truncated ? ' (truncated)' : '') +
+      (result.checks.length ? '   /   checks ' + result.checks.filter(c => c.passed).length + ' of ' + result.checks.length : '')
     : status
   return (
     <column>
@@ -116,13 +126,21 @@ function Response({ transport }) {
   )
 }
 
-export default function Request({ path = '', timeout = 15000, trace = false }) {
-  const [document, setDocument] = useState(() => initial(path))
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, onSaved }) {
+  const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
+  const [authPanel, setAuthPanel] = useState(false)
+  function setDocument(next) {
+    if (drafts) {
+      if (next.note === 'Saved') drafts.delete(path)
+      else drafts.set(path, next)
+    }
+    updateDocument(next)
+  }
   const [selected, setSelected] = useState(0)
   const transport = useTransport(timeout, trace)
   const { request, note } = document
   if (!request) return <text>{note}</text>
-  const { method, headers, bodyType } = request
+  const { method, headers, bodyType, auth } = request
   const header = headers[selected] || emptyHeader
   const busy = transport.status === 'Sending'
 
@@ -157,7 +175,9 @@ export default function Request({ path = '', timeout = 15000, trace = false }) {
   }
   function save() {
     try {
-      setDocument({ request: saveRequest(path, request), note: 'Saved' })
+      const saved = saveRequest(path, request, { collection: !!entry })
+      setDocument({ request: saved, note: 'Saved' })
+      if (onSaved) onSaved(revision(saved._source))
     } catch (error) {
       setDocument({ request, note: fileError(error) })
     }
@@ -170,11 +190,16 @@ export default function Request({ path = '', timeout = 15000, trace = false }) {
     const next = bodyType === 'json' ? 'text' : bodyType === 'text' && !request.body ? 'none' : 'json'
     edit({ bodyType: next })
   }
+  function cycleAuth() {
+    if (!auth) edit({ auth: { type: 'basic', username: '', password: '' }, inherit: false })
+    else if (auth.type === 'basic') edit({ auth: { type: 'bearer', token: '' } })
+    else edit({ auth: undefined })
+  }
 
   return (
     <column>
       <row>
-        <text heading width={162}>Bruno   /   HTTP</text>
+        <text heading width={180}>Bruno   /   HTTP</text>
         <text>{note}</text>
         {path && <button width={104} onClick={save}>Save</button>}
       </row>
@@ -184,12 +209,32 @@ export default function Request({ path = '', timeout = 15000, trace = false }) {
         })}>{method}</button>
         <text width={42}>URL</text>
         <input aria-label="URL" value={request.url} onChange={onText(url => edit({ url }))} />
-        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request)}>
+        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request, environment, entry?.variables)}>
           {busy ? 'Cancel' : 'Send'}
         </button>
       </row>
+      {authPanel ? <column>
+        <row>
+          <text>Authentication   /   saved as plain text or variable references</text>
+          <button width={130} onClick={() => setAuthPanel(false)}>Headers</button>
+          <button width={105} onClick={cycleAuth}>{auth?.type === 'basic' ? 'Basic' :
+            auth ? 'Bearer' : request.inherit ? 'Inherit' : 'No auth'}</button>
+        </row>
+        <row>
+          {auth?.type === 'basic' ? <>
+            <text width={90}>Username</text>
+            <input aria-label="Username" value={auth.username} onChange={onText(username => edit({ auth: { ...auth, username } }))} />
+            <text width={90}>Password</text>
+            <input type="password" aria-label="Password" value={auth.password} onChange={onText(password => edit({ auth: { ...auth, password } }))} />
+          </> : auth ? <>
+            <text width={90}>Token</text>
+            <input type="password" aria-label="Bearer token" value={auth.token} onChange={onText(token => edit({ auth: { ...auth, token } }))} />
+          </> : <text>Choose Basic or Bearer to set the Authorization header.</text>}
+        </row>
+      </column> : <column>
       <row>
         <text>Request headers   /   {headers.length ? selected + 1 : 0} of {headers.length}</text>
+        <button width={117} onClick={() => setAuthPanel(true)}>{auth?.type === 'basic' ? 'Auth · Basic' : auth ? 'Auth · Bearer' : 'Auth'}</button>
         <button width={106} disabled={!selected} onClick={() => setSelected(selected - 1)}>Previous</button>
         <button width={82} disabled={selected + 1 >= headers.length} onClick={() => setSelected(selected + 1)}>Next</button>
         <button width={78} onClick={add}>Add</button>
@@ -206,6 +251,7 @@ export default function Request({ path = '', timeout = 15000, trace = false }) {
           {header.enabled ? 'Enabled' : 'Disabled'}
         </button>
       </row>
+      </column>}
       <row>
         <text>Request body</text>
         <button width={130} onClick={cycleBody}>

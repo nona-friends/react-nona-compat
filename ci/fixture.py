@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import inventory
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,9 @@ def publish(name, value):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        inventory.check_auth(self, publish)
+
     def log_message(self, *args):
         # Emit only checked synthetic values below.
         pass
@@ -57,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
         print("Peer disconnected", number, flush=True)
 
     def do_POST(self):
+        if self.path.startswith("/inventory/"):
+            return inventory.check_order(self, publish)
         with lock:
             number = next(sequence, 7)
         try:
@@ -91,6 +97,7 @@ class Handler(BaseHTTPRequestHandler):
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     base = "http://127.0.0.1:" + str(server.server_port)
+    inventory.prepare(directory, base)
     publish("request.bru", """meta {
   name: Nona loopback
   type: http

@@ -5,6 +5,7 @@ const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
 const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
 const target = new URL('./upstream/', import.meta.url)
 const files = {
+  'packages/bruno-common/src/tags/index.ts': 'e54cf5e289d4f285f56a6ec07602906e54659bb171e23d727c1eaa171b08db81',
   'license.md': '8891070a847e5047bf77d38d88d7dfbab1beab41e37c802b9f5b23f2bbb9c7be',
   'packages/bruno-app/src/components/ResponsePane/Timeline/TimelineItem/Common/Headers/index.js':
     'e8a14df69eee7805b61867feddae52d71332c4125646601984f095a71a1e855c',
