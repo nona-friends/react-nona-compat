@@ -24,7 +24,8 @@ auth_close() {
   fi
 }
 auth_tap() {
-  xdotool mousemove --window "$wid" "$1" "$2" click 1
+  # Let GTK dispatch pointer motion to newly mounted controls first.
+  xdotool mousemove --window "$wid" "$1" "$2" sleep .08 click 1
   sleep .15
 }
 auth_expect() {
@@ -38,8 +39,15 @@ auth_expect() {
     actual=$(timeout 2 xclip -selection clipboard -out)
     if [[ "$actual" == "$3" ]]; then return 0; fi
   done
-  echo 'Private GTK field did not match' >&2
+  echo "Private GTK field at $1,$2 did not match in ${events##*/} (line ${BASH_LINENO[0]})" >&2
   return 1
+}
+auth_select() {
+  # The previous request can still own the widgets while React swaps the
+  # editor. Confirm the new URL before clicking a control on the next screen.
+  auth_tap 135 "$1"
+  selected_url="$(<"$tmp/auth-ready")$2"
+  auth_expect 674 86 "$selected_url"
 }
 auth_edit() {
   auth_tap "$1" 178
@@ -57,6 +65,7 @@ auth_script() {
   auth_tap 1001 40 # Scripts
   auth_tap 905 40  # Enable scripts for this pinned fixture only
   auth_tap 1085 40 # Back to request
+  auth_expect 674 86 "$selected_url"
   auth_send "$1"
   auth_tap 921 372 # Checks
   auth_expect 920 492 "PASS  detects API key auth when the $2 key is interpolated"
@@ -69,13 +78,13 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == scopes ]]; then
 fi
 auth_start initial
 auth_send 1 # inherited folder API key overrides the collection
-auth_tap 135 325
+auth_select 325 '/public'
 auth_send 2 # explicit mode:none on the public folder
-auth_tap 135 371
+auth_select 371 '/header'
 auth_script 3 header
-auth_tap 135 417
+auth_select 417 '/query?keep=1'
 auth_script 4 query
-auth_tap 135 463
+auth_select 463 '/root?keep=1'
 auth_send 5 # collection API key header
 
 # Override the inherited credential. Confirm all three fields survive a
@@ -89,8 +98,8 @@ auth_tap 1104 178 # Header -> Query param
 # its placement must survive both the mode cycle and request navigation.
 for _ in {1..5}; do auth_tap 1117 132; done
 auth_expect 486 178 edited_key
-auth_tap 135 325
-auth_tap 135 463
+auth_select 325 '/public'
+auth_select 463 '/root?keep=1'
 auth_tap 707 132
 auth_expect 486 178 edited_key
 auth_tap 1118 40 # Save
@@ -104,7 +113,7 @@ auth_close
 
 auth_start reopened
 touch "$tmp/auth-reopened"
-auth_tap 135 463
+auth_select 463 '/root?keep=1'
 auth_tap 707 132
 auth_expect 486 178 edited_key
 auth_expect 674 86 "$(<"$tmp/auth-ready")/root?keep=1"
