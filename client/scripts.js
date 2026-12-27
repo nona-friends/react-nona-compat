@@ -2,6 +2,7 @@ import { originalOrigin, resolveRequest } from './environment.js'
 import { exchange, traceAllowed } from './http.js'
 import { evaluateAssertions } from './assertions.js'
 import { checkEditorText } from './bru.js'
+import { isRowBody } from './bodies.js'
 
 function failure(message = 'Script failed or exceeded its limits.') {
   const error = new Error(message)
@@ -53,7 +54,7 @@ function validateRuntime(output) {
 }
 
 export async function scriptedExchange(draft, {
-  environment = null, entry, signal, trace = false, enabled = false, runtime = new Map(), executable
+  environment = null, entry, signal, trace = false, enabled = false, runtime = new Map(), executable, approveUpload
 } = {}) {
   const variables = entry?.variables || []
   const scopes = [...(entry?.scripts || []), draft.scripts].filter(Boolean)
@@ -90,6 +91,7 @@ export async function scriptedExchange(draft, {
       if (key === 'pre') {
         const change = out.request
         if (!Array.isArray(change.headers) || change.headers.length > 1024 ||
+            (isRowBody(bodyType) && (change.bodyType !== bodyType || change.body !== body)) ||
             (change.bodyType === 'graphql') !== (bodyType === 'graphql')) throw failure()
         request = { ...draft, url: change.url, method: change.method.toUpperCase(), body: change.body,
           bodyType: change.bodyType, headers: change.headers.map(([name, value]) => ({ name, value, enabled: true })) }
@@ -108,7 +110,8 @@ export async function scriptedExchange(draft, {
   if (origin && new URL(request.url).origin !== origin) throw failure('Scripts cannot change the request origin.')
   if (trace && !traceAllowed(request)) throw failure('Trace requires a loopback URL and synthetic data without credentials.')
   if (signal?.aborted) throw failure()
-  result = await exchange(request, signal, trace)
+  if (entry?.directory && isRowBody(request.bodyType)) request.collectionPath = entry.directory
+  result = await exchange(request, signal, trace, approveUpload)
   if (entry?.scriptFlow !== 'sequential') scopes.reverse()
   for (const key of ['post', 'tests']) {
     if (key === 'tests') checks.push(...evaluateAssertions(draft.assertions || [], result))

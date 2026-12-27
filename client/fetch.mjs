@@ -5,6 +5,11 @@ const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
 const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
 const target = new URL('./upstream/', import.meta.url)
 const files = {
+  'packages/bruno-tests/collection/echo/echo xml raw.bru': '9356b219a838b78afa6000ede915e78d6dd0c0b0a76c693490471a139cb761b8',
+  'packages/bruno-tests/collection/file-binary/binary-upload-octet-stream.bru': '7645c9f07196df912edc715c7d7e50e30e4b66f42bdf726698eff0d20b7b9eab',
+  'packages/bruno-tests/collection/file.txt': 'ddf1d7c7f9889618e0066558caa2ab5d0a691ce4cb73fcdd6543e0e1d386d61f',
+  'packages/bruno-tests/collection/url-serialization/Duplicate Keys.bru': '2cf6cac6d7d4c2d67d12cff3da4187354b5fab9a8b9cb9a77648fdb154ae1fdd',
+  'e2e/tests/request/multipart-form/fixtures/collection/chip-tooltip.bru': '9c4099732f7b97423e227f40c06644db1e31dda2515372b5c01a9fdf66b4259c',
   'e2e/tests/import/test-data/sample-postman.json': '8cb25b51131770af4116e7c61ede372361e78715749d317bb051f602200db739',
   'e2e/tests/import/postman/fixtures/postman-v21.json': '86c0b3c578213a9ec35242f5d8902d9289d357cfe1f91497e669470db76e96a2',
   'e2e/tests/import/postman/fixtures/postman-v20.json': 'b4e1096997a73551145198e2124ff43e9fd7d00e006871285ee2b469c7e68ba1',

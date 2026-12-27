@@ -55,7 +55,7 @@ async function execute(entry, options) {
 // files in that order. A cancelled operation must never dispatch the next one.
 export async function runCollection(entries, {
   environment = null, iterations = 1, delay = 0, timeout = 15000,
-  stopOnFailure = false, signal, trace = false, enabled = false, runtime = new Map()
+  stopOnFailure = false, signal, trace = false, enabled = false, runtime = new Map(), approveUpload
 }, onResult) {
   if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 1000 ||
       !Number.isSafeInteger(delay) || delay < 0 || delay > 300000 ||
@@ -73,7 +73,17 @@ export async function runCollection(entries, {
     if (entries.some(entry => JSON.stringify(current.get(entry.path)) !== JSON.stringify(entry))) return changed
     if (environment && readBruSource(environment.path) !== environment._source) return changed
   } catch { return changed }
+  let uploadCancelled = false
   const options = { environment, signal, trace, timeout, enabled, runtime }
+  if (approveUpload) {
+    options.approveUpload = async details => {
+      const approved = await approveUpload(details)
+      // Cancelling a pending upload also stops subsequent requests and
+      // iterations, even when ordinary assertion failures would continue.
+      if (approved !== true) uploadCancelled = true
+      return approved
+    }
+  }
   let immediate = 0
   for (let iteration = 1; iteration <= iterations; iteration++) {
     for (let index = 0; index < entries.length; index++) {
@@ -86,7 +96,7 @@ export async function runCollection(entries, {
       if (signal?.aborted) return 'Cancelled'
       const entry = entries[index]
       const result = await execute(entry, options)
-      if (signal?.aborted) return 'Cancelled'
+      if (signal?.aborted || uploadCancelled) return 'Cancelled'
       onResult({ ...result, entry, iteration, index })
       if (result.changed) return changed
       immediate = result.outcome === 'error' ? immediate + 1 : 0

@@ -4,6 +4,7 @@
 // belong to the transfer model. Script bodies are plain data throughout conversion.
 import { checkEditorText, validateRequest } from './bru.js'
 import { parseAssertions } from './assertions.js'
+import { isRowBody } from './bodies.js'
 
 function fail(message, code = 'BRU_UNSUPPORTED') {
   const error = new Error(message)
@@ -158,13 +159,34 @@ function readParams(data, request) {
   if (disabled.length) request.query = disabled
 }
 
+// Strip UI-only row ids and copy file references without opening any files.
+function bodyRows(mode, input) {
+  const rows = list(input)
+  if (!rows.length) fail('A form or file body needs at least one row.')
+  return rows.map(row => {
+    if (mode === 'formUrlEncoded') return pair(row)
+    const base = ['contentType', 'uid', 'annotations', 'description']
+    object(row, base.concat(mode === 'file' ? ['filePath', 'selected'] : ['name', 'value', 'enabled', 'type']))
+    if (!empty(row.annotations) || !empty(row.description)) fail('Annotated body rows are unsupported.')
+    const contentType = line(row.contentType ?? '')
+    if (mode === 'file') {
+      if (typeof row.selected !== 'boolean') invalid()
+      return { filePath: label(row.filePath), selected: row.selected, contentType }
+    }
+    const { type, enabled } = row
+    if (typeof enabled !== 'boolean' || !['text', 'file'].includes(type)) invalid()
+    const value = type === 'file' ? list(row.value).map(label) : text(row.value)
+    return { name: label(row.name), value, enabled, type, contentType }
+  })
+}
+
 function readRequest(item) {
   const data = object(item.request, ['method', 'url', 'headers', 'params', 'query', 'body', 'auth',
     'script', 'vars', 'tests', 'assertions', 'docs'])
   const body = object(data.body ?? { mode: 'none' }, ['mode', 'json', 'text', 'graphql', 'xml',
     'sparql', 'multipartForm', 'formUrlEncoded', 'file'])
   const mode = body.mode
-  if (!['json', 'text', 'graphql', 'none'].includes(mode) ||
+  if ((!['json', 'text', 'xml', 'sparql', 'graphql', 'none'].includes(mode) && !isRowBody(mode)) ||
       (mode === 'graphql') !== (item.type === 'graphql')) fail('Unsupported or mismatched Bruno request body.')
   for (const key of Object.keys(body)) {
     if (key !== 'mode' && key !== mode && !empty(body[key])) fail('Inactive Bruno request body data.')
@@ -175,7 +197,8 @@ function readRequest(item) {
     const graphql = object(body.graphql, ['query', 'variables'])
     request.body = text(graphql.query ?? '')
     request.graphqlVariables = text(graphql.variables ?? '')
-  } else if (mode !== 'none') request.body = text(body[mode])
+  } else if (isRowBody(mode)) request.bodyRows = bodyRows(mode, body[mode])
+  else if (mode !== 'none') request.body = text(body[mode])
   const auth = object(data.auth ?? { mode: 'none' }, ['mode', 'basic', 'bearer'])
   if ((auth.mode !== 'basic' && auth.basic != null) || (auth.mode !== 'bearer' && auth.bearer != null)) {
     fail('Inactive Bruno authentication data.')
@@ -199,11 +222,12 @@ function readRequest(item) {
 
 function writeRequest(request) {
   object(request, ['name', 'path', '_source', 'method', 'url', 'headers', 'body', 'bodyType',
-    'graphqlVariables', 'auth', 'inherit', 'query', 'scripts', 'variables', 'docs', 'assertions'])
+    'bodyRows', 'graphqlVariables', 'auth', 'inherit', 'query', 'scripts', 'variables', 'docs', 'assertions'])
   const { method, url, headers, body, bodyType, graphqlVariables, auth, inherit } = validateRequest(request, true)
   if (auth) object(auth, auth.type === 'basic' ? ['type', 'username', 'password'] : ['type', 'token'])
   const payload = { mode: bodyType, formUrlEncoded: [], multipartForm: [], file: [] }
   if (bodyType === 'graphql') payload.graphql = { query: body, variables: graphqlVariables ?? '' }
+  else if (isRowBody(bodyType)) payload[bodyType] = bodyRows(bodyType, request.bodyRows)
   else if (bodyType !== 'none') payload[bodyType] = body
   if (auth && inherit) invalid()
   const credentials = { mode: auth?.type ?? (inherit ? 'inherit' : 'none') }

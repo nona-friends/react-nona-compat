@@ -1,4 +1,5 @@
 import { graphqlBody } from './graphql.js'
+import { isRowBody, prepareBody } from './bodies.js'
 
 const previewLimit = 32768
 const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
@@ -53,7 +54,13 @@ export async function readPreview(body) {
   return { text: preview.text, bytes, truncated: truncated || preview.truncated }
 }
 
-export async function fetchResponse(request, signal) {
+function refuse(message) {
+  const error = new Error(message)
+  error.code = 'BRU_INVALID'
+  throw error
+}
+
+export async function fetchResponse(request, signal, approveUpload) {
   const headers = request.headers.filter(h => h.enabled).map(h => [h.name, h.value])
   const auth = request.auth
   if (auth?.type === 'basic') {
@@ -62,20 +69,41 @@ export async function fetchResponse(request, signal) {
   } else if (auth?.type === 'bearer') {
     headers.push(['Authorization', 'Bearer ' + auth.token])
   }
-  const body = request.bodyType === 'none' ? undefined
-    : request.bodyType === 'graphql' ? graphqlBody(request) : request.body
-  if (body !== undefined && !headers.some(h => h[0].toLowerCase() === 'content-type')) {
-    const json = request.bodyType === 'json' || request.bodyType === 'graphql'
-    headers.push(['Content-Type', json ? 'application/json' : 'text/plain'])
+  const type = request.bodyType
+  const contentType = headers.find(h => h[0].toLowerCase() === 'content-type')
+  let body, mime
+  const url = request.url
+  const method = request.method
+  if (isRowBody(type) || type === 'xml' || type === 'sparql') {
+    if (type === 'multipartForm' && contentType && !/^multipart\/form-data$/i.test(contentType[1])) {
+      refuse('Remove the Content-Type override. The client generates a multipart boundary.')
+    }
+    const plan = prepareBody(request)
+    const fileType = type === 'file' && request.bodyRows.find(row => row.selected)?.contentType
+    if (plan.files.length) {
+      if (signal?.aborted) throw signal.reason
+      if (!approveUpload) refuse('Review local files before uploading.')
+      const target = new URL(url)
+      const approved = await approveUpload({ method, url: target.origin + target.pathname,
+        hasQuery: !!target.search, files: plan.files, signal })
+      if (signal?.aborted) throw signal.reason
+      if (approved !== true) refuse('Upload cancelled')
+    }
+    const encoded = plan.encode()
+    body = encoded.body
+    mime = encoded.contentType
+    if ((type === 'multipartForm' || fileType) && contentType) contentType[1] = mime
+  } else {
+    body = type === 'none' ? undefined : type === 'graphql' ? graphqlBody(request) : request.body
+    mime = type === 'json' || type === 'graphql' ? 'application/json' : 'text/plain'
   }
-  return fetch(request.url, {
-    method: request.method, headers, body, signal, redirect: 'manual'
-  })
+  if (body !== undefined && !contentType) headers.push(['Content-Type', mime])
+  return fetch(url, { method, headers, body, signal, redirect: 'manual' })
 }
 
-export async function exchange(request, signal, trace) {
+export async function exchange(request, signal, trace, approveUpload) {
   const start = Date.now()
-  const response = await fetchResponse(request, signal)
+  const response = await fetchResponse(request, signal, approveUpload)
   const preview = await readPreview(response.body)
   const fields = []
   response.headers.forEach((value, name) => {

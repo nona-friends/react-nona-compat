@@ -20,12 +20,13 @@ function requestApi(request) {
     setUrl(url) { req.url = url },
     setMethod(method) { req.method = method },
     getBody(options) {
+      if (['file', 'multipartForm', 'formUrlEncoded'].includes(request.bodyType)) throw Error()
       const json = request.bodyType === 'json' || Object.entries(headers).some(
         ([name, value]) => name.toLowerCase() === 'content-type' && /json/i.test(value))
       return parseBody(request.body, !options?.raw && json)
     },
     setBody(value) {
-      if (request.bodyType === 'graphql') throw Error()
+      if (['graphql', 'file', 'multipartForm', 'formUrlEncoded'].includes(request.bodyType)) throw Error()
       request.body = typeof value === 'string' ? value : JSON.stringify(value)
       if (request.bodyType === 'none') request.bodyType = typeof value === 'string' ? 'text' : 'json'
     },

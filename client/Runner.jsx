@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { normalizeTags } from './upstream/packages/bruno-common/src/tags/index.ts'
 import { runCollection, selectEntries } from './runner.js'
+import { useUploadApproval } from './BodyApproval.jsx'
 
 const page = 7
 const retained = 1400
@@ -16,6 +17,7 @@ function describe(result) {
 }
 
 export default function Runner({ entries, timeout, trace, environment, drafts, runtime, onClose }) {
+  const { approveUpload, prompt } = useUploadApproval('Cancel run')
   const [enabled, setEnabled] = useState(false)
   const [include, setInclude] = useState('')
   const [exclude, setExclude] = useState('')
@@ -65,7 +67,7 @@ export default function Runner({ entries, timeout, trace, environment, drafts, r
     try {
       const state = await runCollection(selected, {
         environment, iterations: +count, delay: +delay, stopOnFailure, enabled, runtime,
-        signal: controller.signal, timeout, trace
+        signal: controller.signal, timeout, trace, approveUpload
       }, result => {
         if (current.current !== controller) return
         if (results.current.length === retained) results.current.splice(0, page)
@@ -84,6 +86,7 @@ export default function Runner({ entries, timeout, trace, environment, drafts, r
       }
     }
   }
+  if (prompt) return prompt
   return <column>
     <row>
       <text heading>Collection runner</text>

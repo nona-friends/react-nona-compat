@@ -8,6 +8,9 @@ import { displayText } from './http.js'
 import { revision } from './collection.js'
 import { appendHistory, loadHistory, saveHistory } from './history.js'
 import Schema from './Schema.jsx'
+import { isRowBody } from './bodies.js'
+import { BodyEditor, BodySummary, BodyTypes } from './BodyEditor.jsx'
+import { useUploadApproval } from './BodyApproval.jsx'
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const emptyHeader = { name: '', value: '', enabled: true }
@@ -103,7 +106,7 @@ function useTransport(timeout, trace, historyPath, path) {
       setIndex(0)
       setStatus('Ready')
     } catch (error) {
-      if (active.current === job) setStatus(['BRU_INVALID', 'BRU_UNSUPPORTED'].includes(error?.code)
+      if (active.current === job) setStatus(['BRU_INVALID', 'BRU_UNSUPPORTED', 'BRU_IO'].includes(error?.code)
         ? fileError(error) : 'Network error')
     } finally {
       clearTimeout(job.timer)
@@ -157,7 +160,7 @@ function Response({ transport }) {
   )
 }
 
-export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, onBusy }) {
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, chooseFile, onBusy }) {
   const [transfer, setTransfer] = useState(false)
   const [changed, setChanged] = useState(false)
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
@@ -167,6 +170,8 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   const [authPanel, setAuthPanel] = useState(false)
   const [builder, setBuilder] = useState(false)
   const [vars, setVars] = useState(false)
+  const [bodyPanel, setBodyPanel] = useState('')
+  const { approveUpload, prompt } = useUploadApproval()
   function setDocument(next) {
     if (drafts) {
       if (next.note === 'Saved') drafts.delete(path)
@@ -181,10 +186,13 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     return () => { if (onBusy) onBusy(false) }
   }, [onBusy, transport.status])
   const { request, note } = document
+  if (prompt) return prompt
   if (transfer) return <Transfer workspace={workspace} dirty={changed} back={() => setTransfer(false)} />
   if (!request) return <text>{note}</text>
   const { method, headers, bodyType, auth } = request
   const graphql = bodyType === 'graphql'
+  const rows = isRowBody(bodyType)
+  const documentType = bodyType === 'xml' || bodyType === 'sparql'
   const header = headers[selected] || emptyHeader
   const busy = transport.status === 'Sending'
 
@@ -249,6 +257,10 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     else edit({ auth: undefined })
   }
 
+  if (bodyPanel === 'types') return <BodyTypes request={request} close={() => setBodyPanel('')}
+    apply={patch => { edit(patch); setVars(false); setBodyPanel(isRowBody(patch.bodyType) ? 'rows' : '') }} />
+  if (bodyPanel === 'rows') return <BodyEditor request={request} edit={edit}
+    chooseFile={chooseFile || workspace?.chooseFile} close={() => setBodyPanel('')} />
   if (scripts) return <Scripts request={request} entry={entry} onText={onText} edit={edit}
     enabled={enabled} toggle={() => setEnabled(!enabled)} back={() => setScripts(false)} />
   if (builder) return <Schema key={environment?.path || ''} request={request} environment={environment} variables={entry?.variables}
@@ -269,7 +281,8 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         })}>{method}</button>
         <text width={42}>URL</text>
         <input aria-label="URL" value={request.url} onChange={onText(url => edit({ url }))} />
-        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request, { entry, environment, enabled, runtime: runtime || localRuntime })}>
+        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request,
+          { entry, environment, enabled, runtime: runtime || localRuntime, approveUpload })}>
           {busy ? 'Cancel' : 'Send'}
         </button>
       </row>
@@ -313,19 +326,22 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
       </row>
       </column>}
       <row>
-        <text>{graphql ? vars ? 'GraphQL variables   /   JSON' : 'GraphQL operation' : 'Request body'}</text>
-        {graphql ? <>
+        <text>{graphql ? vars ? 'GraphQL variables   /   JSON' : 'GraphQL operation'
+          : documentType ? 'Request body   /   ' + bodyType.toUpperCase() : 'Request body'}</text>
+        <button width={124} disabled={busy} onClick={() => setBodyPanel('types')}>Body types</button>
+        {rows ? <button width={130} disabled={busy} onClick={() => setBodyPanel('rows')}>Edit body</button>
+          : graphql ? <>
           <button width={124} disabled={busy} onClick={() => setBuilder(true)}>Schema</button>
           <button width={124} onClick={() => setVars(!vars)}>{vars ? 'Query' : 'Variables'}</button>
         </> : <button width={124} onClick={() => {
           setVars(false)
           edit({ method: 'POST', bodyType: 'graphql', graphqlVariables: '' })
         }}>GraphQL</button>}
-        <button width={130} onClick={cycleBody}>
+        {!rows && !documentType && <button width={130} onClick={cycleBody}>
           {graphql ? 'Exit GraphQL' : bodyType === 'none' ? 'No body' : bodyType === 'json' ? 'JSON' : 'Text'}
-        </button>
+        </button>}
       </row>
-      {graphql && vars
+      {rows ? <BodySummary request={request} /> : graphql && vars
         ? <textarea key="variables" aria-label="GraphQL variables" height={96} value={request.graphqlVariables}
           onChange={onText(graphqlVariables => edit({ graphqlVariables }), true)} />
         : <textarea key="body" aria-label="Body" height={96} value={request.body} onChange={onText(changeBody, true)} />}

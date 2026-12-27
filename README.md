@@ -11,6 +11,14 @@ Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
 OpenCollection YAML, the remaining script APIs, OAuth and other protocols.
 
+Choose [Body types](client/README.md#forms-and-file-uploads) to send XML,
+SPARQL, URL-encoded fields, a binary file or multipart data. The editor and
+runner ask before reading local files. The [upload check](ci/uploads.sh)
+compares the actual bytes received by an independent server after an edit,
+restart, cancellation and selection through the GTK file picker.
+
+![Editing a multipart request with repeated fields in Bruno](docs/multipart.png)
+
 Use [Collections](client/README.md#collection-import-and-export) to preview a
 Bruno JSON or Postman collection, create a new folder and export a snapshot.
 The [GTK test](ci/transfer.sh) imports a pinned Bruno fixture adapted for a
@@ -96,6 +104,7 @@ npm test
 npm run test:consumer
 bash ci/script-host.sh
 node client/scripts.test.mjs
+node client/pinned-uploads.test.mjs
 nona build out/client.js --target linux-x64 -o out/native
 ./out/native
 ```

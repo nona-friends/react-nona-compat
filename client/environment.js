@@ -1,5 +1,6 @@
 import { checkEditorText, readBruSource, replaceBruSource, validateRequest } from './bru.js'
 import { variablesText } from './graphql.js'
+import { isRowBody } from './bodies.js'
 
 // Bruno v2 envToJson/jsonToEnv at the client/fetch.mjs revision. Secret
 // declarations are references only. This adapter never consults process.env,
@@ -266,11 +267,22 @@ export function resolveRequest(request, environment = null, variables = []) {
     if (header.enabled !== true) fail('Missing header enabled flag.')
     headers.push({ name: expand(header.name), value: expand(header.value), enabled: true })
   }
-  const isJSON = request.bodyType === 'json' || headers.some(h =>
+  const isJSON = request.bodyType === 'json' || request.bodyType === 'text' && headers.some(h =>
     h.name.toLowerCase() === 'content-type' && h.value.split(';')[0].toLowerCase().includes('json'))
   const graphql = request.bodyType === 'graphql'
   const result = { method: request.method, url: expand(request.url), headers,
     body: expand(request.body, !graphql && isJSON, graphql), bodyType: request.bodyType }
+  if (isRowBody(request.bodyType)) {
+    if (!Array.isArray(request.bodyRows)) fail('Expected form fields or files.')
+    // Only field names and text values expand. No environment, previous
+    // response or script can supply a new path to a local file.
+    result.bodyRows = request.bodyRows.map(row => {
+      if (request.bodyType === 'file') return { ...row }
+      const value = row.type === 'file' ? [...row.value] : row.enabled ? expand(row.value) : row.value
+      return { ...row, name: row.enabled ? expand(row.name) : row.name, value }
+    })
+    if (request.path) result.path = request.path
+  }
   if (graphql) result.graphqlVariables = expand(variablesText(request.graphqlVariables), true)
   else if (request.graphqlVariables) fail('Clear GraphQL variables before changing the body type.')
   if (request.auth) {

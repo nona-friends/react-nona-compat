@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case ${SCENARIO:-all} in
-  all|demo|network|collection|graphql|scripts|transfer) ;;
+  all|demo|network|collection|graphql|scripts|transfer|uploads) ;;
   *) echo 'Unknown GTK scenario' >&2; exit 2 ;;
 esac
 log=out/receipts
@@ -10,7 +10,7 @@ if [[ ${1:-} != display ]]; then
   (cd out && sha256sum -c SHA256SUMS)
   ldd out/native | tee "$log/libraries.txt"
   export LANG=C.UTF-8 GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout -k 5 200 dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' bash ci/desktop.sh display
+  exec timeout -k 5 260 dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' bash ci/desktop.sh display
 fi
 
 tmp=$(mktemp -d "$PWD/out/session.XXXXXXXX")
@@ -19,6 +19,7 @@ fixture=''
 graph=''
 script_service=''
 transfer_service=''
+upload_service=''
 events=''
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .05; done'
 openbox >"$log/openbox.log" 2>&1 &
@@ -31,8 +32,9 @@ cleanup() {
     if [[ -n "$fixture" ]]; then tail -30 "$log/fixture.log" || true; fi
     if [[ -n "$script_service" ]]; then tail -30 "$log/scripts-server.log" || true; fi
     if [[ -n "$transfer_service" ]]; then tail -30 "$log/transfer-server.log" || true; fi
+    if [[ -n "$upload_service" ]]; then tail -30 "$log/uploads-server.log" || true; fi
   fi
-  for process in "$pid" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
+  for process in "$pid" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
     if [[ -n "$process" ]]; then
       kill "$process" 2>/dev/null || true
       wait "$process" 2>/dev/null || true
@@ -141,4 +143,7 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == scripts ]]; then
 fi
 if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == transfer ]]; then
   source ci/transfer.sh
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == uploads ]]; then
+  source ci/uploads.sh
 fi

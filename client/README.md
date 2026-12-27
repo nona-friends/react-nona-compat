@@ -35,10 +35,14 @@ of interleaved Postman items. Postman export uses Bruno's runner order.
 | Format | Supported subset |
 | --- | --- |
 | Bruno JSON v1 | Folders, requests, documentation, tags, assertions, scripts and flow, supported request auth and variables, named environments with literal variables and empty secret references. |
-| Postman v2.0 and v2.1, export v2.1 | Folders, documentation, plain collection variables, URL strings or objects, disabled headers and query rows, Basic and Bearer auth, raw text, JSON and GraphQL. Import applies inherited credentials to individual requests. |
+| Postman v2.0 and v2.1, export v2.1 | Folders, documentation, plain collection variables, URL strings or objects, disabled headers and query rows, Basic and Bearer auth, raw text, XML, JSON, GraphQL, URL-encoded fields, multipart and binary file references. Import applies inherited credentials to individual requests. |
 
-Keep active query parameters in the URL. Examples, multipart and file bodies,
-custom transport settings and OpenCollection YAML remain unsupported.
+Keep active query parameters in the URL. Examples, custom transport settings
+and OpenCollection YAML remain unsupported. Both formats record local paths.
+They do not copy the referenced files. Check paths after moving a collection.
+Use Bruno JSON to preserve SPARQL, binary file alternatives and per-file
+types for binary requests. Use a new filename other than `bruno.json`,
+which is reserved for collection settings.
 Postman events and scoped variables have no translation here. Use Bruno JSON
 to include environments. Export rejects nested collections, skipped requests
 and unsupported settings. Keep the original files for data outside this subset.
@@ -171,6 +175,40 @@ unless an assertion fails. Transport errors and timeouts fail the request.
    current draft even before saving. Closing discards unsaved changes.
    Scratch requests and the default response history exist only in memory.
 
+## Forms and file uploads
+
+Choose **Body types** in a request. XML and SPARQL use the text editor.
+Switching from GET or HEAD selects POST when the new mode requires a body.
+Switching away from a populated form prompts before clearing the draft.
+
+| Mode | How to edit |
+| --- | --- |
+| Form URL encoded | Select **Add field** for each name and value. Repeated names keep their order. Empty values are sent with an equals sign. |
+| Multipart | Combine **Add field** with **Add file**. Use **Add path** for multiple files under the same field name. Set a part's media type when needed. The client generates a fresh boundary on each send. |
+| Binary file | Add one or more file choices and select one. Its bytes become the entire body. A selected file's explicit media type takes precedence over the request header. |
+
+Use **Edit body** to reopen the rows. Change their order, toggle individual
+rows or remove a field. **Choose file** opens a GTK dialog. A relative path
+starts at the collection root or, for a standalone request, the directory of
+the `.bru` file. A scratch request needs an absolute path. Variables expand
+in enabled field names and text values. Paths must be literal. Scripts cannot
+inspect or replace form and file bodies through `req.getBody` or `req.setBody`.
+
+Before every upload, review the [method, destination and absolute paths](../docs/approval.png).
+The prompt omits the query string. Check it in the URL editor and inspect
+any scripts before enabling them. **Send files** authorizes this send once.
+**Cancel run** stops the entire collection run. The request deadline includes
+the time spent reviewing. Saving stores paths in plaintext.
+
+The current limits are 64 rows, 1,024 Unicode characters per single-line
+field or path list, eight active files and 8 MiB of file data per request.
+Use regular files in trusted directories. The client rejects links and
+parent traversal. It reads each file into memory and checks metadata before
+and after reading. Avoid changing files during upload.
+
+See the [file tests](bodies.test.mjs), [transport tests](uploads.test.mjs),
+[original Bruno requests](pinned-uploads.test.mjs) and [GTK scenario](../ci/uploads.sh).
+
 ## GraphQL
 
 Open a Bruno GraphQL request or choose **GraphQL** in an existing editor.
@@ -228,12 +266,12 @@ omits the request URL, request body and arbitrary headers.
 The [file adapter](bru.js) handles a subset of Bruno v2 HTTP requests.
 Use an existing regular UTF-8 `.bru` file up to 1 MiB with two-space
 indentation, a named `meta` block, one method block and optional
-headers, text, JSON or GraphQL body, docs, static assertions, auth and variables.
+headers, one supported body, docs, static assertions, auth and variables.
 A header name prefixed with `~` disables it. Unsupported blocks, inherited
 credentials and duplicate header names cause an error.
 The adapter checks for external changes
 before replacing the file. Reopen the file to pick up external edits.
-URL and header fields allow 1,024 Unicode characters each. The body allows
+URL and header fields allow 1,024 Unicode characters each. A text body allows
 65,535 UTF-16 code units. The adapter rejects invalid UTF-8 and NUL bytes.
 Saving replaces the file using a sibling temporary file with private permissions.
 
@@ -258,7 +296,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the 20 files listed in the script to `client/upstream/` and checks
+downloads the 25 files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in

@@ -167,7 +167,8 @@ export default function Collection({ directory, preferred, timeout, trace, histo
         : editing ? <Variables environment={environment} onClose={() => setEditing(false)}
         onSave={saved => { setEnvironment(saved); setEditing(false); setNote('Environment saved') }} />
           : active ? <Request key={active.path} entry={active} path={active.path} drafts={drafts} runtime={runtime}
-          environment={environment} timeout={timeout} trace={trace} onSaved={saved} onBusy={setBusy} historyPath={historyPath} />
+          chooseFile={workspace?.chooseFile} environment={environment} timeout={timeout} trace={trace}
+          onSaved={saved} onBusy={setBusy} historyPath={historyPath} />
           : <text>No requests in this collection.</text>}
     </column>
   </row>

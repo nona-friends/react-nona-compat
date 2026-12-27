@@ -176,9 +176,10 @@ export function planExport(directory, postman) {
   if (bytes.length > limit) throw fileProblem('Collection JSON exceeds 16 MiB.')
   return {
     info, format: postman ? 'Postman v2.1' : 'Bruno', suggested: component(tree.name) +
-      (postman ? '.postman_collection.json' : '.json'),
+      (postman ? '.postman_collection.json' : /^bruno$/i.test(component(tree.name)) ? '.collection.json' : '.json'),
     save(parent, name) {
       if (!/\.json$/i.test(name)) throw fileProblem('Choose a new .json filename.')
+      if (/^bruno\.json$/i.test(name)) throw fileProblem('The name bruno.json is reserved for collection settings.')
       const file = destination(parent, name)
       writePrivate(file, bytes)
       return file

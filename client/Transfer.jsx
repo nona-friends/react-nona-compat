@@ -103,7 +103,7 @@ export default function Transfer({ workspace, directory, dirty, back }) {
       <text>{preview.plan.format === 'Bruno' ? 'Bruno JSON' : preview.plan.format}   /   {info.name}</text>
       <text hint>{info.folders} folders   /   {info.requests} requests   /   {info.environments} environments   /   {info.scripts} scripts</text>
     </column>}
-    <text hint>Files can contain plaintext credentials, variables, scripts and private data. Choose a private folder.</text>
+    <text hint>Exports can include credentials, local file paths, variables and scripts. Choose a private folder.</text>
     <row>
       <text width={170}>Destination folder</text>
       <input aria-label="Destination folder" value={folder} onChange={e => { setFolder(e.target.value); setCreated('') }} />

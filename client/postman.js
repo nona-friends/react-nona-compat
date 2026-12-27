@@ -2,6 +2,7 @@
 // packages/bruno-converters/src/postman/{postman-to-bruno,bruno-to-postman}.js.
 // Only convert what the native editor can preserve. Never translate or run code.
 import { checkEditorText, validateRequest } from './bru.js'
+import { isRowBody } from './bodies.js'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
 const supported = /^https:\/\/schema\.(?:get)?postman\.com\/json\/collection\/v2\.[01]\.0\/collection\.json$/
@@ -196,9 +197,36 @@ function urlOf(url) {
   return { url: base + (encoded ? '?' + encoded : ''), ...(disabled.length ? { query: disabled } : {}) }
 }
 
+function formBody(body) {
+  fields(body, ['mode', body.mode, 'disabled'])
+  const rows = list(body[body.mode])
+  if (!rows.length) reject('Empty Postman forms cannot be converted.')
+  const multipart = body.mode === 'formdata'
+  const bodyRows = rows.map(row => {
+    if (!multipart) return pair(row)
+    fields(row, ['key', 'type', 'disabled', 'description', 'value', 'src', 'contentType'])
+    const type = row.type ?? 'text'
+    const common = { name: label(row.key), type, enabled: enabled(row), contentType: text(row.contentType ?? '') }
+    if (row.description) reject('Form annotations cannot be preserved.')
+    if (type === 'text' && row.src == null) return { ...common, value: scalar(row.value) }
+    if (type !== 'file' || row.value != null) reject('Invalid Postman form row.')
+    const value = Array.isArray(row.src) ? row.src.map(label) : [label(row.src)]
+    if (!value.length) reject('A Postman file row requires a path.')
+    return { ...common, value }
+  })
+  return { bodyType: multipart ? 'multipartForm' : 'formUrlEncoded', body: '', bodyRows }
+}
+
 function bodyOf(body, headers) {
   if (body == null) return { bodyType: 'none', body: '' }
   if (body.disabled) reject('Disabled Postman bodies cannot be converted.')
+  if (body.mode === 'formdata' || body.mode === 'urlencoded') return formBody(body)
+  if (body.mode === 'file') {
+    fields(body, ['mode', 'file', 'disabled'])
+    fields(body.file, ['src'])
+    return { bodyType: 'file', body: '',
+      bodyRows: [{ filePath: label(body.file.src), selected: true, contentType: '' }] }
+  }
   if (body.mode === 'graphql') {
     fields(body, ['mode', 'graphql', 'disabled'])
     let operation = body.graphql
@@ -210,16 +238,16 @@ function bodyOf(body, headers) {
     return { bodyType: 'graphql', body: text(operation.query).replace(/\r\n/g, '\n'),
       graphqlVariables: typeof values === 'string' ? values.replace(/\r\n/g, '\n') : JSON.stringify(values) }
   }
-  if (body.mode !== 'raw') reject('Postman bodies must be raw text, JSON or GraphQL.')
+  if (body.mode !== 'raw') reject('Unsupported Postman body mode.')
   fields(body, ['mode', 'raw', 'options', 'disabled'])
   fields(body.options ?? {}, ['raw'])
   fields(body.options?.raw ?? {}, ['language'])
   const language = body.options?.raw?.language
-  if (![undefined, 'text', 'json'].includes(language)) reject('Unsupported Postman raw body language.')
+  if (![undefined, 'text', 'json', 'xml'].includes(language)) reject('Unsupported Postman raw body language.')
   const mime = headers.find(h => h.enabled && h.name.toLowerCase() === 'content-type')?.value ?? ''
   const json = language ? language === 'json' : /\/(?:[\w.-]+\+)?json(?:;|$)/i.test(mime)
   if (json && body.raw === '') reject('An empty JSON request body is unsupported.')
-  return { bodyType: json ? 'json' : 'text', body: text(body.raw).replace(/\r\n/g, '\n') }
+  return { bodyType: json ? 'json' : language === 'xml' ? 'xml' : 'text', body: text(body.raw).replace(/\r\n/g, '\n') }
 }
 
 function checked(request) {
@@ -227,6 +255,11 @@ function checked(request) {
   splitUrl(result.url)
   template(result.url)
   template(result.body)
+  for (const row of result.bodyRows ?? []) {
+    if (result.bodyType === 'file') continue
+    template(row.name)
+    if (row.type !== 'file') template(row.value)
+  }
   if (result.graphqlVariables) template(result.graphqlVariables)
   for (const row of [...result.headers, ...list(result.query ?? [])]) {
     fields(row, ['name', 'value', 'enabled'])
@@ -272,12 +305,31 @@ function exportRequest(source) {
     reject('Postman export cannot preserve request scripts, tests, assertions or variables.')
   }
   fields(source, ['name', 'path', '_source', 'method', 'url', 'headers', 'query', 'auth', 'inherit',
-    'body', 'bodyType', 'graphqlVariables', 'docs', 'assertions', 'variables'])
+    'body', 'bodyType', 'bodyRows', 'graphqlVariables', 'docs', 'assertions', 'variables'])
   const req = checked(source)
   const item = { method: req.method.toUpperCase(), url: exportUrl(req), ...docs(req),
     header: req.headers.map(h => ({ key: h.name, value: h.value, disabled: !h.enabled })) }
   if (req.bodyType === 'graphql') {
     item.body = { mode: 'graphql', graphql: { query: req.body, variables: req.graphqlVariables ?? '' } }
+  } else if (req.bodyType === 'file') {
+    const [row] = req.bodyRows
+    if (req.bodyRows.length !== 1 || !row.selected || row.contentType) {
+      reject('Postman binary bodies require a single file with no per-file type.')
+    }
+    item.body = { mode: 'file', file: { src: row.filePath } }
+  } else if (isRowBody(req.bodyType)) {
+    if (!req.bodyRows.length) reject('Empty Postman forms cannot be converted.')
+    const mode = req.bodyType === 'multipartForm' ? 'formdata' : 'urlencoded'
+    const entries = req.bodyRows.map(row => {
+      const form = { key: row.name, type: row.type ?? 'text', disabled: !row.enabled }
+      if (row.contentType) form.contentType = row.contentType
+      if (row.type === 'file') form.src = row.value.length === 1 ? row.value[0] : [...row.value]
+      else form.value = row.value
+      return form
+    })
+    item.body = { mode, [mode]: entries }
+  } else if (req.bodyType === 'sparql') {
+    reject('Postman raw bodies cannot preserve the SPARQL mode. Use Bruno JSON.')
   } else if (req.bodyType !== 'none') {
     item.body = { mode: 'raw', raw: req.body, options: { raw: { language: req.bodyType } } }
   }
