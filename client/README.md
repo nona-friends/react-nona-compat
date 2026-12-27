@@ -93,8 +93,9 @@ test('has a ticket', async () => {
 ```
 
 A later request with scripts enabled can reference `{{ticket}}`. Runtime
-variables take precedence over request variables and live in memory for the
-open collection. The [bridge](sandbox.js) exposes a subset of `bru`, `req`
+variables take precedence over request variables. They stay in memory until
+the collection closes or reloads, including when you leave [Scopes](#scopes).
+The [bridge](sandbox.js) exposes a subset of `bru`, `req`
 and `res`, with Chai and Bruno's [test collector](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-js/src/test.js).
 Pre-request scripts run from collection to request. Response scripts run
 before static assertions, then tests. The default sandwich flow runs response
@@ -114,8 +115,8 @@ the list with an explanation when opened.
 
 Click **No environment** to cycle through `environments/*.bru`. Use **Edit**
 to change a name, value or enabled state. **Save environment** writes to
-the existing file. A conflicting disk change stops the save. Reopen the
-collection to pick up changes to its layout or inherited settings.
+the existing file. A conflicting disk change stops the save. To pick up
+external changes to the collection, open **Scopes** and choose **Reload**.
 
 Expressions such as `{{host}}/orders` are resolved when sending. The file keeps
 the original expressions. Enabled request variables override folder variables,
@@ -141,13 +142,58 @@ Pre-request scripts can replace or remove a header key. The query key is
 appended after pre-request scripts run. Review scripts before enabling them.
 
 **Inherit** uses the nearest folder with an auth setting, falling back to
-the collection. An explicit `none` stops that search. The parent keeps the
-credential and the request stores `inherit`. Edit the parent in `folder.bru`
-or `collection.bru` and reopen the collection to apply changes. When opening
-an inherited HTTP or GraphQL file alone, choose **Collections** to open its
-parent or explicitly choose a local auth mode before sending.
+the collection. **No auth** stops that search. The parent keeps the
+credential and the request stores `inherit`. Use [Scopes](#scopes) to
+change the parent. When opening an inherited HTTP or GraphQL file alone,
+choose **Collections** to open its parent or explicitly choose a local auth
+mode before sending.
 
 ![A saved query key with a masked value and unchanged URL](../docs/api-key.png)
+
+### Scopes
+
+1. Select a request and choose **Scopes** in the collection sidebar. The
+   editor opens at the nearest folder, or the collection root for a top-level
+   request. You can edit the root even in an empty collection.
+2. Use **Parent scope** and **Child scope** to follow the selected request's
+   path. Check the displayed `folder.bru` or `collection.bru` path before
+   changing settings. Other requests can inherit changes at this level.
+3. Click the authentication mode to choose **No auth**, **Basic**, **Bearer**
+   or **API key**. A folder can also **Inherit**. For example, choose
+   **Bearer**, enter `{{token}}` and use **Add variable** to define `token`.
+4. Use **Previous** and **Next** to select a variable. Edit its name and
+   value, toggle **Enabled** or **Disabled**, or choose **Remove**.
+   These `vars:pre-request` values are single-line literals without leading
+   or trailing spaces. Names must be unique within the scope. Disabled
+   rows leave lower-priority values available.
+5. Choose **Save settings** or, for a missing settings file, **Create file**.
+   This writes only the selected file. Credentials and variables are plain
+   text on disk. The variable fields also show their values on screen.
+
+![Folder settings with a Bearer token reference and a local variable](../docs/scopes.png)
+
+The **Scopes** button is disabled in trace mode. The [editor](scope-editor.js) checks
+the request, ancestor files and collection configuration before writing.
+It refuses linked settings files, ignored targets and conflicting edits.
+If you switch scopes, reload or go back with unsaved settings, choose
+**Keep editing** or **Discard changes**. This prompt applies only to the
+settings you are editing.
+
+### Reload and recover drafts
+
+**Save settings**, **Create file**, **Reload** and **Back** reload the
+collection and clear script runtime variables. Request drafts stay in
+memory. If a draft's file changed, disappeared or became unsupported, the
+client pauses requests and shows the first conflict. If you see
+**Settings written · reload required**, the settings are already on disk.
+
+- To keep every draft, restore the affected files to their original state
+  and choose **Retry reload**. Keep the window open while resolving conflicts.
+- To drop one draft, check its path. Choose **Discard affected draft…**
+  and confirm **Discard this draft**. **Keep draft** cancels the discard.
+  Resolve any remaining conflicts one at a time.
+- If the selected environment cannot load, fix it and retry or choose
+  **Open without environment**. Check variable values before sending.
 
 ## Run a selection
 

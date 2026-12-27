@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { upstreamRead } from './upstream-read.mjs'
 
 const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
 const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
@@ -87,9 +88,7 @@ for (const [path, expected] of Object.entries(files)) {
   })
   if (cached && digest(cached) === expected) continue
 
-  const response = await fetch(base + path, { signal: AbortSignal.timeout(30000) })
-  if (!response.ok) throw new Error('Bruno HTTP ' + response.status + ' for ' + path)
-  const bytes = Buffer.from(await response.arrayBuffer())
+  const bytes = await upstreamRead(base + path)
   if (digest(bytes) !== expected) throw new Error('Bruno SHA-256 mismatch for ' + path)
   await mkdir(new URL('.', file), { recursive: true })
   await writeFile(file, bytes)

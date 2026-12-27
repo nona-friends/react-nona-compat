@@ -33,7 +33,7 @@ function regular(stat) {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink <= 1
 }
 
-function configAt(directory) {
+function configAt(directory, snapshot) {
   const file = path.join(directory, 'bruno.json')
   const stat = fs.lstatSync(file)
   const limit = 1024 * 1024
@@ -52,6 +52,7 @@ function configAt(directory) {
       (config.ignore != null && !Array.isArray(config.ignore))) {
     invalid('Expected a named Bruno collection in bruno.json.')
   }
+  if (snapshot) snapshot.revision = revision(text)
   return config
 }
 
@@ -71,9 +72,25 @@ function ignoreRules(patterns) {
   return { paths, matches: file => paths.has(file) || globs.some(g => path.matchesGlob(file, g)) }
 }
 
+// Reuse collection discovery's path and ignore rules without traversing
+// unrelated folders each time the editor selects a different ancestor.
+export function scopePolicy(directory) {
+  const snapshot = {}
+  const config = configAt(directory, snapshot)
+  const ignored = ignoreRules(config.ignore)
+  return {
+    revision: snapshot.revision,
+    ignored: ignored.matches,
+    accepts(name, relative) {
+      return validName(name) && !excluded.has(name) && name !== 'environments' &&
+        !name.startsWith('.env.') && relative !== 'mocks' && !ignored.paths.has(relative)
+    }
+  }
+}
+
 // Discover a name even if the editor cannot interpret the request payload.
 // Only top-level blocks count. Never treat indented script or docs as metadata.
-function scan(source) {
+export function scan(source, spans) {
   const blocks = new Map()
   const lines = source.replace(/^\ufeff/, '').split(/\r?\n/)
   let malformed = lines.some(line => /[\0\r]/.test(line))
@@ -95,6 +112,7 @@ function scan(source) {
     // This scan only needs the block names. loadRequest reads every message.
     if (i === lines.length || (blocks.has(match[1]) && !['body:ws', 'body:grpc'].includes(match[1]))) malformed = true
     const rows = lines.slice(start + 1, i)
+    spans?.set(match[1], { start, end: i })
     blocks.set(match[1], script || match[1] === 'docs' ? rows : rows.filter(line => line.trim()))
   }
   const meta = Object.create(null)
@@ -126,6 +144,13 @@ function scan(source) {
     seq: Number.isSafeInteger(seq) && seq > 0 ? seq : undefined }
 }
 
+export function scopeVariable(line) {
+  const pair = /^[ \t]+(~?)([a-zA-Z0-9_.-]+)[ \t]*:(.*)$/.exec(line)
+  if (!pair || pair[2] === '__proto__' || pair[3].includes('{{') ||
+      pair[3].trim().startsWith("'''") || pair[3].includes('\0')) return null
+  return { name: pair[2], enabled: pair[1] !== '~', value: pair[3].trim() }
+}
+
 function inherit(file, parent, scope, fallbackName, localData) {
   if (!file) return parent
   try {
@@ -148,18 +173,16 @@ function inherit(file, parent, scope, fallbackName, localData) {
         continue
       }
       for (const line of lines) {
-        const pair = /^[ \t]+(~?)([a-zA-Z0-9_.-]+)[ \t]*:(.*)$/.exec(line)
-        if (!pair || pair[2] === '__proto__' || pair[3].includes('{{') ||
-            pair[3].trim().startsWith("'''") || pair[3].includes('\0')) {
+        const variable = scopeVariable(line)
+        if (!variable) {
           blockedReason = unsupported
           continue
         }
-        const name = pair[2]
-        const enabled = pair[1] !== '~'
-        if (localData) localData.variables.push({ name, enabled, value: pair[3].trim(), secret: false, scope })
+        const { name, enabled } = variable
+        if (localData) localData.variables.push({ ...variable, secret: false, scope })
         // Inactive overrides do not erase an enabled ancestor's value.
         if (enabled || !variables.has(name)) {
-          variables.set(name, { name, enabled, value: pair[3].trim(), secret: false, scope })
+          variables.set(name, { ...variable, secret: false, scope })
         }
       }
     }

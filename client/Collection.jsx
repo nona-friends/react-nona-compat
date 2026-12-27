@@ -6,6 +6,8 @@ import Request, { fileError } from './Request'
 import Runner from './Runner.jsx'
 import Transfer from './Transfer.jsx'
 import HistoryBrowser from './HistoryBrowser.jsx'
+import ScopeEditor from './ScopeEditor.jsx'
+import { blockedDrafts } from './scope-editor.js'
 
 const pageSize = 7
 
@@ -97,7 +99,11 @@ export default function Collection({ directory, preferred, timeout, trace, histo
   // Retain the last event reader across request switches. A single live
   // exchange owns the collection's mutable script context at a time.
   const [stream, setStream] = useState(null)
-  const [loaded] = useState(() => open(directory, preferred))
+  const [loaded, setLoaded] = useState(() => open(directory, preferred))
+  const [scopes, setScopes] = useState(false)
+  const [generation, setGeneration] = useState(0)
+  const [recovery, setRecovery] = useState(null)
+  const [discarding, setDiscarding] = useState(false)
   const [environment, setEnvironment] = useState(loaded.environment)
   const [envIndex, setEnvIndex] = useState(() => loaded.collection?.environments.findIndex(v => v.name === preferred) ?? -1)
   const [runner, setRunner] = useState(false)
@@ -137,8 +143,54 @@ export default function Collection({ directory, preferred, timeout, trace, histo
     setRequests(requests.map(entry => entry === active ? next : entry))
     setActive(next)
   }
+  function reloadScopes(saved, reopen, env = environment?.name) {
+    const next = open(directory, env)
+    runtime.clear()
+    setScopes(false)
+    setDiscarding(false)
+    const blocked = next.error ? [] : blockedDrafts(drafts, next.collection.requests)
+    if (next.error || blocked.length) {
+      setRecovery({ saved, reopen, env, error: next.error, blocked })
+      return
+    }
+    setRecovery(null)
+    const collection = next.collection
+    const entries = collection.requests
+    const index = entries.findIndex(item => item.path === active?.path)
+    setLoaded(next)
+    setRequests(entries)
+    setActive(index >= 0 ? entries[index] : entries[0])
+    setEnvironment(next.environment)
+    setEnvIndex(collection.environments.findIndex(item => item.name === env))
+    setFirst(Math.floor(Math.max(0, index) / pageSize) * pageSize)
+    setQuery('')
+    setGeneration(generation + 1)
+    setNote(saved ? (saved.uncertain ? 'Written, check file · ' : 'Saved ') + shorten(saved.relative, 64) : '')
+    if (reopen !== undefined && (index >= 0 || !active)) setScopes({ index: reopen })
+  }
+  if (recovery) {
+    const { saved, reopen, env, error, blocked } = recovery
+    const draft = blocked[0]
+    return <column>
+      <text heading>{saved ? 'Settings written · reload required' : 'Reload required'}</text>
+      <text>{error || draft.reason}</text>
+      {draft && <text>{draft.path}</text>}
+      <text>Requests cannot run with stale settings. Restore changed files and retry to keep all drafts.</text>
+      <text hint>Request drafts in memory · {drafts.size}   /   Conflicts · {blocked.length}</text>
+      {discarding ? <row>
+        <button onClick={() => setDiscarding(false)}>Keep draft</button>
+        <button width={214} onClick={() => { drafts.delete(draft.path); reloadScopes(saved, reopen, env) }}>
+          Discard this draft
+        </button>
+      </row> : <row>
+        <button onClick={() => reloadScopes(saved, reopen, env)}>Retry reload</button>
+        {!!error && !!env && <button width={254} onClick={() => reloadScopes(saved, reopen, '')}>Open without environment</button>}
+        {draft && <button width={216} onClick={() => setDiscarding(true)}>Discard affected draft…</button>}
+      </row>}
+    </column>
+  }
   return <>
-  <row hidden={transfer || browsing}>
+  <row hidden={transfer || browsing || !!scopes}>
     <column panel width={244}>
       <text heading>{shorten(name, 18)}</text>
       <text hint>Environment</text>
@@ -164,8 +216,12 @@ export default function Collection({ directory, preferred, timeout, trace, histo
       {!!skipped && <text hint>{skipped} skipped</text>}
       {stream?.live && active?.path !== stream.path && <button width="fill"
         onClick={() => activate(requests.find(item => item.path === stream.path))}>Return to stream</button>}
-      <button width="fill" disabled={runner || editing || !!stream?.live || !matches.length}
-        onClick={() => { setNote(''); setRunner(true) }}>Collection runner</button>
+      <row>
+        <button width="fill" disabled={runner || editing || !!stream?.live || !matches.length}
+          onClick={() => { setNote(''); setRunner(true) }}>Collection runner</button>
+        <button width={78} disabled={runner || editing || busy || !!stream?.live || trace}
+          onClick={() => setScopes(true)}>Scopes</button>
+      </row>
       <row>
         <button width="fill" disabled={runner || editing || busy || !!stream?.live} onClick={() => setTransfer(true)}>Collections</button>
         {!!historyPath && <button width={94} disabled={runner || editing || busy || !!stream?.live}
@@ -179,16 +235,18 @@ export default function Collection({ directory, preferred, timeout, trace, histo
         : editing ? <Variables environment={environment} onClose={() => setEditing(false)}
         onSave={saved => { setEnvironment(saved); setEditing(false); setNote('Environment saved') }} />
           : active ? requests.filter(item => item === active || item.path === stream?.path).map(item =>
-            <column key={item.path} hidden={item !== active}>
+            <column key={generation + '/' + item.path} hidden={item !== active}>
               <Request entry={item} path={item.path} drafts={drafts} runtime={runtime}
                 chooseFile={workspace?.chooseFile} environment={environment} timeout={timeout} trace={trace} socketCa={socketCa} grpc={grpc}
-                hidden={item !== active} onStreamPath={setStream} streamElsewhere={stream?.live && item.path !== stream.path}
+                hidden={!!scopes || item !== active} onStreamPath={setStream} streamElsewhere={stream?.live && item.path !== stream.path}
                 onSaved={saved} onBusy={item === active ? setBusy : undefined} historyPath={historyPath}
                 historyChange={historyChange} />
             </column>)
           : <text>No requests in this collection.</text>}
     </column>
   </row>
+  {scopes && <ScopeEditor key={generation} initialIndex={scopes.index} entry={active || { directory: loaded.collection.directory }}
+    close={() => reloadScopes()} onReload={index => reloadScopes(null, index)} onSaved={reloadScopes} />}
   {transfer && <Transfer workspace={workspace} directory={directory} dirty={!!drafts.size} back={() => setTransfer(false)} />}
   {browsing && <HistoryBrowser file={historyPath} requests={requests}
     onChange={paths => setHistoryChange({ paths })} back={() => setBrowsing(false)}

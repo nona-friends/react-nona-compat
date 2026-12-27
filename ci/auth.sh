@@ -6,7 +6,7 @@ fixture_ready auth-ready
 auth_start() {
   events="$log/auth-$1.log"
   [[ -z "$pid" ]]
-  ./out/native --collection "$tmp/auth-collection" >"$events" 2>&1 &
+  ./out/native --collection "$tmp/${2:-auth-collection}" >"$events" 2>&1 &
   pid=$!
   wid=$(timeout 10 xdotool search --sync --onlyvisible --pid "$pid" | tail -1)
   timeout 10 xdotool windowactivate --sync "$wid"
@@ -63,6 +63,10 @@ auth_script() {
   capture "auth-$2-check"
 }
 
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == scopes ]]; then
+  source ci/scopes.sh
+  if [[ ${SCENARIO:-all} == scopes ]]; then return; fi
+fi
 auth_start initial
 auth_send 1 # inherited folder API key overrides the collection
 auth_tap 135 325

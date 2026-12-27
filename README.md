@@ -15,6 +15,15 @@ Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
 OpenCollection YAML, the remaining script APIs, OAuth and other protocols.
 
+Use [Scopes](client/README.md#scopes) to edit collection and folder
+credentials and variables. The [GTK scenario](ci/scopes.sh) changes a
+collection API key through a variable, creates a folder override and checks
+the headers received by a local server. If a request changes on disk while
+you edit its settings, [resolve the conflict](client/README.md#reload-and-recover-drafts)
+without discarding unrelated drafts.
+
+![Editing a folder's authentication and variables in Scopes](docs/scopes.png)
+
 Choose [gRPC](client/README.md#grpc) to discover services through server
 reflection or a local protobuf schema. Edit metadata, send JSON messages,
 inspect responses and trailers, or cancel an active request. The [GTK
