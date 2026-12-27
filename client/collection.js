@@ -88,9 +88,9 @@ function scan(source) {
       if (lines[i] && !lines[i].startsWith('  ')) malformed = true
     }
     if (blocks.has(match[1]) && match[1] === 'meta') invalid('Ambiguous Bruno metadata.')
-    // A WebSocket request stores each message in its own body:ws block.
+    // WebSocket and gRPC requests store each message in its own body block.
     // This scan only needs the block names. loadRequest reads every message.
-    if (i === lines.length || (match[1] !== 'body:ws' && blocks.has(match[1]))) malformed = true
+    if (i === lines.length || (blocks.has(match[1]) && !['body:ws', 'body:grpc'].includes(match[1]))) malformed = true
     const rows = lines.slice(start + 1, i)
     blocks.set(match[1], script || match[1] === 'docs' ? rows : rows.filter(line => line.trim()))
   }
@@ -284,7 +284,8 @@ function discover(directory, validateConfig) {
           result.skipped++
           continue
         }
-        const socketScripts = item.type === 'ws' && scope.scripts?.some(s => s.pre || s.post || s.tests)
+        const protocol = item.type === 'ws' ? 'WebSocket' : item.type === 'grpc' ? 'gRPC' : ''
+        const blockedScripts = protocol && scope.scripts?.some(s => s.pre || s.post || s.tests)
         entries.push({ name: item.name, relative: rel, path: full, seq: item.seq ?? 1,
           directory: root, revision: revision(source),
           type: item.type, tags: getEffectiveTags(item.tags, scope.tags),
@@ -292,7 +293,7 @@ function discover(directory, validateConfig) {
           ...(scope.scripts ? { scripts: scope.scripts, scriptFlow } : {}),
           ...(collectionVariables.length ? { collectionVariables } : {}),
           variables: scope.variables, blockedReason: scope.blockedReason ||
-            (socketScripts ? 'WebSocket requests cannot run inherited scripts.' : '') })
+            (blockedScripts ? protocol + ' requests cannot run inherited scripts.' : '') })
       } catch {
         result.skipped++
       }
@@ -309,6 +310,7 @@ function discover(directory, validateConfig) {
       data.items = sorted.map(child => child.data)
       for (const entry of entries) {
         if (entry.type === 'ws') invalid('Collection export cannot preserve WebSocket requests.')
+        if (entry.type === 'grpc') invalid('Collection export cannot preserve gRPC requests.')
         const request = loadRequest(entry.path, { collection: true })
         if (revision(request._source) !== entry.revision) invalid('Request changed while preparing export.')
         delete request.path

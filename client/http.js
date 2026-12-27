@@ -3,7 +3,7 @@ import { isRowBody, prepareBody } from './bodies.js'
 import { isEventStream, readEventStream } from './sse.js'
 
 const previewLimit = 32768
-const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
+export const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
 
 // The synthetic GTK harness can read response text. Keep that path confined
 // to loopback and never follow redirects with caller-supplied headers.

@@ -6,6 +6,32 @@ const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/
 const target = new URL('./upstream/', import.meta.url)
 const sseParser = 'packages/bruno-electron/src/utils/sse-event-parser.js'
 const files = {
+  'e2e/tests/grpc/make-request/fixtures/collection/HelloService/BidiHello.bru':
+    'c7f13437792b95943c8883808938f8ff18d97e3d303c231ddd0860368ae7a55f',
+  'e2e/tests/grpc/make-request/fixtures/collection/HelloService/LotOfGreetings.bru':
+    '0a0f06115ecbd41556e0c9b3d363467cad7c28d54ce40629d8b70f097a7357f4',
+  'e2e/tests/grpc/make-request/fixtures/collection/HelloService/LotOfReplies.bru':
+    'f4135cbb09c33dc0c03edab7e80246efdbd291170daef57edd449e06ebaf5f1f',
+  'e2e/tests/grpc/make-request/fixtures/collection/HelloService/MissingMethod.bru':
+    '5c87d028a608dbc491d51cd6d3def8de918c8b0ef19164c54ab1db7928669768',
+  'e2e/tests/grpc/make-request/fixtures/collection/HelloService/SayHello.bru':
+    '02280420fb2d70d5921158094215ad6768c4845ba8118271ef204492f661010e',
+  'e2e/tests/grpc/make-request/fixtures/collection/HelloService/folder.bru':
+    '1b497ac5a6d5a80213c31b13a4202a65c6042795eeeb4e997f00f17fd954757c',
+  'e2e/tests/grpc/make-request/fixtures/collection/collection.bru':
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  'e2e/tests/grpc/make-request/fixtures/collection/environments/Env.bru':
+    'b6e58e7624c4099ebf43edd58616e24863dbef9c6ae88eaa13a58521f2b6f732',
+  'e2e/tests/grpc/metadata/fixtures/collection/sayHello.bru':
+    '3e16df314777d5fbfc1de60d486fdcbf6ef73498657b17da0bfa04bbc3a39c59',
+  'e2e/tests/grpc/method-search/fixtures/grpc-collection/SayHello.bru':
+    '825847caf966167823980034714e8370629d4ae5f4523d21d6b623a0a7b641ec',
+  'packages/bruno-tests/src/grpc/hello.proto':
+    '101e0a3e91782d445b7c631f717172b0faa2f169059dfb269fead1edbdaa35d8',
+  'e2e/tests/grpc/make-request/fixtures/collection/bruno.json':
+    '44ce7088d603144cd2388f287db0b54d38f1ee291b8c2dc6300ad8d1e5cd0ff1',
+  'e2e/tests/ssl/client-certs/tests/collection-client-certs-enabled-bru/fixtures/collection/grpc-request.bru':
+    '8bfeed45c7e4b71cdcddd3201388841f7208cffc9d9cd9da84bd9df038e71cc6',
   'e2e/tests/websockets/fixtures/collection/ws-test-request-with-headers.bru':
     'fe9235b8c6fed22bd65cf16e2bf6afb06bbd08dce673ea3a2052bb2d66a773f0',
   'e2e/tests/websockets/fixtures/collection/ws-test-request-with-subproto.bru':

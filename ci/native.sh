@@ -14,6 +14,7 @@ echo "client=$(git rev-parse HEAD) compiler=$revision"
 )
 sha256sum out/client.js
 bash ci/script-host.sh
+bash ci/grpc-host.sh
 node client/scripts.test.mjs
 node client/pinned-uploads.test.mjs
 timeout -k 15 600 node out/nona/dist/cli.js build out/client.js --target linux-x64 -o out/native

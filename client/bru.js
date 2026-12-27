@@ -4,6 +4,7 @@ import { parseAssertions } from './assertions.js'
 import { parseVariables, variablesText } from './graphql.js'
 import { bodyBlock, checkBodyRows, isRowBody, parseBodyRows, renderBodyRows } from './bodies.js'
 import { checkWebSocket, readWsMessage, readWsSettings, updateWebSocket } from './ws-file.js'
+import { checkGrpc, readGrpcMessage, updateGrpc } from './grpc-file.js'
 
 const fs = process.getBuiltinModule('node:fs')
 const methods = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options']
@@ -124,13 +125,19 @@ const expression = /\{\{\s*[^{}\r\n]+?\s*\}\}/g
 function check(request, template = false) {
   const { method, url, headers, body, bodyType, bodyRows, auth, graphqlVariables = '' } = request
   const socket = bodyType === 'ws'
-  if (socket ? method !== 'WS' : typeof method !== 'string' || !methods.includes(method.toLowerCase())) {
+  const grpc = bodyType === 'grpc'
+  if (socket || grpc) {
+    if (method !== bodyType.toUpperCase()) invalid('The request type must match its message format.')
+  } else if (typeof method !== 'string' || !methods.includes(method.toLowerCase())) {
     unsupported('Unsupported HTTP method.')
+  }
+  if (!grpc && [request.grpcMethod, request.methodType, request.protoPath].some(value => value !== undefined)) {
+    unsupported('gRPC settings cannot be saved to a different request type.')
   }
   checkEditorText(url)
   const target = template ? url.replace(expression, 'var') : url
   if (/[\s\\{}#]/.test(target)) invalid('Invalid URL or unresolved variable.')
-  if (!template || target === url) {
+  if (!grpc && (!template || target === url)) {
     if (socket) {
       if (!/^wss?:\/\//i.test(url)) invalid('Use an absolute ws:// or wss:// URL.')
     } else if (!/^https?:\/\//i.test(url)) invalid('Use an absolute HTTP(S) URL.')
@@ -149,7 +156,10 @@ function check(request, template = false) {
     }
     const key = row.name.toLowerCase()
     if (key === '__proto__') unsupported('Header cannot round-trip through Bruno.')
-    if (seen.has(key) && !(socket && key === 'sec-websocket-protocol')) unsupported('Duplicate header names are unsupported.')
+    if (grpc && !/^[\w.-]+$/.test(template ? row.name.replace(expression, 'var') : row.name)) {
+      invalid('Invalid gRPC metadata name.')
+    }
+    if (!grpc && seen.has(key) && !(socket && key === 'sec-websocket-protocol')) unsupported('Duplicate header names are unsupported.')
     seen.add(key)
     if (reserved.includes(key) || (key === 'accept-encoding' && row.value !== 'identity')) {
       unsupported('This header is managed by the HTTP transport.')
@@ -164,6 +174,7 @@ function check(request, template = false) {
     unsupported('Unresolved variable or unsupported line ending in body.')
   }
   if (socket) checkWebSocket(request, template, checkEditorText)
+  else if (grpc) checkGrpc(request, template, checkEditorText)
   else if (request.messages !== undefined || (bodyType !== 'none' && !bodyModes.includes(bodyType))) {
     unsupported('Unsupported body type.')
   }
@@ -229,8 +240,10 @@ function parse(path, source, options) {
     const match = /^([a-z:-]+)[ \t]*\{[ \t]*$/.exec(lines[i])
     if (!match) unsupported('Unsupported .bru syntax or comment.')
     const kind = match[1]
-    const key = methods.includes(kind) || kind === 'ws' ? 'request'
-      : kind === 'body:ws' ? 'messages'
+    if (kind.startsWith('script:grpc:')) unsupported('gRPC lifecycle scripts are unsupported.')
+    const key = methods.includes(kind) || kind === 'ws' || kind === 'grpc' ? 'request'
+      : kind === 'body:ws' || kind === 'body:grpc' ? 'messages'
+      : kind === 'metadata' ? 'headers'
       : bodyBlocks.includes(kind) ? 'body'
       : kind === 'body:graphql:vars' ? 'graphqlVars'
       : ['auth:basic', 'auth:bearer'].includes(kind) ? 'auth' : kind
@@ -264,12 +277,17 @@ function parse(path, source, options) {
   if (inTags) invalid('Unclosed tags list.')
   const meta = fields(rows, ['name', 'type', 'seq'])
   const socket = meta.type === 'ws'
-  if (!meta.name || (meta.type && !['http', 'graphql', 'ws'].includes(meta.type))) {
-    unsupported('Expected a named HTTP, GraphQL or WebSocket request.')
+  const grpc = meta.type === 'grpc'
+  const messages = socket || grpc
+  if (!meta.name || (meta.type && !['http', 'graphql', 'ws', 'grpc'].includes(meta.type))) {
+    unsupported('Expected a named HTTP, GraphQL, WebSocket or gRPC request.')
   }
-  if (socket !== (blocks.request.kind === 'ws') || (!socket && blocks.messages) || (socket && blocks.body)) {
-    invalid('WebSocket metadata, request and body blocks must match.')
+  if (socket !== (blocks.request.kind === 'ws') || grpc !== (blocks.request.kind === 'grpc') ||
+      blocks.messages?.some(block => !messages || block.kind !== 'body:' + meta.type) ||
+      (messages && blocks.body) || (blocks.headers && grpc !== (blocks.headers.kind === 'metadata'))) {
+    invalid('The metadata, request, headers and message blocks must match the request type.')
   }
+  if (grpc && blocks.settings) unsupported('gRPC request settings are unsupported.')
   // Bruno's own graphql/mutation.bru includes these default settings.
   if (blocks.settings && !socket) {
     const settings = fields(blocks.settings.rows, ['encodeUrl', 'timeout'])
@@ -277,10 +295,11 @@ function parse(path, source, options) {
       unsupported('Custom request settings are unsupported.')
     }
   }
-  const http = fields(blocks.request.rows, ['url', 'body', 'auth'])
-  if (socket && http.body !== undefined && http.body !== 'ws') invalid('Use body: ws for WebSocket messages.')
+  const http = fields(blocks.request.rows, grpc ? ['url', 'method', 'body', 'protoPath', 'auth', 'methodType']
+    : ['url', 'body', 'auth'])
+  if (messages && http.body !== undefined && http.body !== meta.type) invalid('Incorrect message body selector.')
   const authType = http.auth || 'none'
-  const inherited = authType === 'inherit' && (socket || options?.collection)
+  const inherited = authType === 'inherit' && (messages || options?.collection)
   if (!inherited && !['none', 'basic', 'bearer'].includes(authType)) {
     unsupported('Unsupported auth. Open the collection for inherited settings.')
   }
@@ -299,7 +318,7 @@ function parse(path, source, options) {
     const enabled = !name.startsWith('~')
     headers.push({ name: enabled ? name : name.slice(1), value: line.slice(pos + 1).trim(), enabled })
   }
-  const bodyType = socket ? 'ws' : http.body ?? 'none'
+  const bodyType = messages ? meta.type : http.body ?? 'none'
   if ((meta.type === 'graphql') !== (bodyType === 'graphql') ||
       (blocks.graphqlVars && bodyType !== 'graphql')) invalid('GraphQL request and body types must match.')
   if (blocks.body ? blocks.body.kind !== bodyBlock(bodyType) : bodyType === 'json') {
@@ -312,6 +331,12 @@ function parse(path, source, options) {
   if (socket) {
     request.messages = (blocks.messages || []).map(readWsMessage)
     if (blocks.settings) request.settings = readWsSettings(fields(blocks.settings.rows, ['timeout', 'keepAliveInterval']))
+  }
+  if (grpc) {
+    request.grpcMethod = http.method ?? ''
+    request.methodType = http.methodType ?? ''
+    request.protoPath = http.protoPath ?? ''
+    request.messages = (blocks.messages || []).map(readGrpcMessage)
   }
   if (isRowBody(bodyType)) request.bodyRows = parseBodyRows(bodyType, bodyLines)
   if (bodyType === 'graphql') {
@@ -351,6 +376,9 @@ function render(document, edits) {
   if ((bodyType === 'ws') !== (request.bodyType === 'ws')) {
     unsupported('Cannot convert between HTTP and WebSocket files.')
   }
+  if ((bodyType === 'grpc') !== (request.bodyType === 'grpc')) {
+    unsupported('Cannot convert between gRPC and other request types.')
+  }
   if (request.graphqlVariables && edits.graphqlVariables === undefined) {
     invalid('Clear GraphQL variables explicitly before removing them.')
   }
@@ -367,6 +395,7 @@ function render(document, edits) {
     else if (rows.length) updates.push({ index: after.end + 1, size: 0, rows: ['', ...rows] })
   }
   if (bodyType === 'ws') updateWebSocket(document, edits, updates, replace)
+  if (bodyType === 'grpc') updateGrpc(document, edits, updates)
   if (edits.scripts !== undefined) {
     const scripts = edits.scripts
     if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts) ||
@@ -401,8 +430,8 @@ function render(document, edits) {
       rows: ['  type: ' + type] })
   }
   const mode = auth?.type || (edits.inherit ? 'inherit' : 'none')
-  if (method !== request.method || url !== request.url || bodyType !== request.bodyType ||
-      mode !== (request.auth?.type || (request.inherit ? 'inherit' : 'none'))) {
+  if (bodyType !== 'grpc' && (method !== request.method || url !== request.url || bodyType !== request.bodyType ||
+      mode !== (request.auth?.type || (request.inherit ? 'inherit' : 'none')))) {
     const rows = [method.toLowerCase() + ' {', '  url: ' + url]
     // Older WS files select their body implicitly through body:ws blocks.
     if (bodyType !== 'ws' || blocks.request.rows.some(row => /^\s*body\s*:/.test(row))) {
@@ -427,7 +456,7 @@ function render(document, edits) {
     replace('body', payload.length ? [bodyBlock(bodyType) + ' {', ...payload, '}'] : [])
   }
   if (JSON.stringify(headers) !== JSON.stringify(request.headers)) {
-    replace('headers', headers.length === 0 ? [] : ['headers {',
+    replace('headers', headers.length === 0 ? [] : [bodyType === 'grpc' ? 'metadata {' : 'headers {',
       ...headers.map(h => '  ' + (h.enabled ? '' : '~') + h.name + ': ' + h.value), '}'])
   }
   updates.sort((a, b) => b.index - a.index || b.size - a.size)

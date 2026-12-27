@@ -17,7 +17,7 @@ function fail(message) {
 
 // Only an explicit launch option can select a trust bundle. Collections,
 // templates and environment values never control this file path.
-export function loadAuthority(path) {
+export function loadAuthority(path, option = '--ws-ca') {
   const fs = process.getBuiltinModule('node:fs')
   try {
     if (!path || path.startsWith('--')) throw new Error()
@@ -30,7 +30,7 @@ export function loadAuthority(path) {
     const { X509Certificate } = process.getBuiltinModule('node:crypto')
     for (const pem of certificates) new X509Certificate(pem)
     return certificates
-  } catch { fail('Use --ws-ca with a readable PEM certificate bundle up to 1 MiB.') }
+  } catch { fail('Use ' + option + ' with a readable PEM certificate bundle up to 1 MiB.') }
 }
 
 export function handshake(draft, environment, variables = [], trace = false) {

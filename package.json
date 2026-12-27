@@ -15,7 +15,7 @@
     "prepare:client": "node client/fetch.mjs",
     "build": "node build.mjs",
     "test:consumer": "node ci/consumer.mjs",
-    "test": "npm run build && node out/probe.js && node client/bru.test.mjs && node client/ws-file.test.mjs && node client/socket.test.mjs && node client/sse.test.mjs && node client/bodies.test.mjs && node client/uploads.test.mjs && node client/private-file.test.mjs && node client/postman.test.mjs && node client/bruno-json.test.mjs && node client/transfer.test.mjs && node client/script-files.test.mjs && node client/environment.test.mjs && node client/collection.test.mjs && node client/assertions.test.mjs && node client/runner.test.mjs && node client/history.test.mjs && node client/graphql.test.mjs && node client/schema.test.mjs"
+    "test": "npm run build && node out/probe.js && node client/bru.test.mjs && node client/grpc-file.test.mjs && node client/grpc.test.mjs && node client/ws-file.test.mjs && node client/socket.test.mjs && node client/sse.test.mjs && node client/bodies.test.mjs && node client/uploads.test.mjs && node client/private-file.test.mjs && node client/postman.test.mjs && node client/bruno-json.test.mjs && node client/transfer.test.mjs && node client/script-files.test.mjs && node client/environment.test.mjs && node client/collection.test.mjs && node client/assertions.test.mjs && node client/runner.test.mjs && node client/history.test.mjs && node client/graphql.test.mjs && node client/schema.test.mjs"
   },
   "dependencies": {
     "esbuild": "0.25.10",
@@ -23,6 +23,9 @@
     "react-reconciler": "0.31.0"
   },
   "devDependencies": {
+    "@grpc/grpc-js": "1.14.7",
+    "@grpc/proto-loader": "0.8.1",
+    "@grpc/reflection": "1.0.4",
     "chai": "5.3.3",
     "graphql": "16.11.0",
     "ws": "8.21.3"

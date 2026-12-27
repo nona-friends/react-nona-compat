@@ -1,6 +1,6 @@
 # react-nona-compat
 
-This preview runs a [Bruno HTTP client](client/README.md) in a
+This preview runs a [Bruno API client](client/README.md) in a
 native GTK window. It combines React 19.0.0, react-reconciler 0.31.0 and
 [Nona 0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0).
 Open a `bruno.json` collection, an existing `.bru` request or a blank editor.
@@ -10,6 +10,15 @@ query builder and edit JSON variables. See [GraphQL](client/README.md#graphql).
 Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
 OpenCollection YAML, the remaining script APIs, OAuth and other protocols.
+
+Choose [gRPC](client/README.md#grpc) to discover services through server
+reflection or a local protobuf schema. Edit metadata, send JSON messages,
+inspect responses and trailers, or cancel an active request. The [GTK
+scenario](ci/grpc.sh) exercises unary, client streaming, server streaming
+and bidirectional calls with a separate HTTP/2 server. It also runs four
+of Bruno's original request files against that server.
+
+![A bidirectional gRPC stream in the native Bruno editor](docs/grpc-stream.png)
 
 Choose [WebSocket](client/README.md#websocket) in the scratch editor or
 open a saved `.bru` WebSocket request. Send JSON, text or XML, inspect
@@ -98,7 +107,8 @@ sha256sum -c SHA256SUMS
 ./native
 ```
 
-Keep `native` and `bruno-script` together. Both are Linux executables.
+Keep the three Linux executables together. The Nona program `native` uses
+`bruno-script` for scripts and `bruno-grpc` for gRPC.
 They need no Node.js, browser, Electron or developer tools.
 Use `./native --collection ./inventory --environment Local` for a collection,
 `./native --request ./example.bru` for a standalone request or
@@ -114,7 +124,9 @@ keep response bodies in plain text. See the [storage limits](client/README.md#re
 
 Use Node.js 26.9.0 for the build, npm and the published Linux x64 Nona 0.38.0
 SDK on PATH. Building the script helper on Ubuntu requires a C compiler,
-libc headers, curl, xz-utils, Python 3 and Bash.
+libc headers, curl, xz-utils, Python 3 and Bash. The gRPC transport builds
+with [Go 1.26.12](https://go.dev/dl/) and the pinned [modules](transport/go.mod).
+No Go installation is needed on the client machine.
 
 ```sh
 npm ci
@@ -122,6 +134,7 @@ npm run prepare:client
 npm test
 npm run test:consumer
 bash ci/script-host.sh
+bash ci/grpc-host.sh
 node client/scripts.test.mjs
 node client/pinned-uploads.test.mjs
 nona build out/client.js --target linux-x64 -o out/native

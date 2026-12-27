@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case ${SCENARIO:-all} in
-  all|demo|network|collection|graphql|scripts|transfer|uploads|events|websocket|socket-tls) ;;
+  all|demo|network|collection|graphql|scripts|transfer|uploads|events|websocket|socket-tls|grpc|grpc-tls) ;;
   *) echo 'Unknown GTK scenario' >&2; exit 2 ;;
 esac
 log=out/receipts
@@ -10,7 +10,7 @@ if [[ ${1:-} != display ]]; then
   (cd out && sha256sum -c SHA256SUMS)
   ldd out/native | tee "$log/libraries.txt"
   export LANG=C.UTF-8 GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout -k 5 260 dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' bash ci/desktop.sh display
+  exec timeout -k 5 330 dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' bash ci/desktop.sh display
 fi
 
 tmp=$(mktemp -d "$PWD/out/session.XXXXXXXX")
@@ -23,6 +23,8 @@ upload_service=''
 event_service=''
 socket_service=''
 tls_service=''
+grpc_service=''
+grpc_tls_service=''
 events=''
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .05; done'
 openbox >"$log/openbox.log" 2>&1 &
@@ -38,9 +40,11 @@ cleanup() {
     if [[ -n "$upload_service" ]]; then tail -30 "$log/uploads-server.log" || true; fi
     if [[ -n "$event_service" ]]; then tail -30 "$log/events-server.log" || true; fi
     if [[ -n "$socket_service" ]]; then tail -30 "$log/websocket-server.log" || true; fi
+    if [[ -n "$grpc_tls_service" ]]; then tail -30 "$log/grpc-tls-server.log" || true; fi
+    if [[ -n "$grpc_service" ]]; then tail -30 "$log/grpc-server.log" || true; fi
     if [[ -n "$tls_service" ]]; then tail -30 "$log/socket-tls-server.log" || true; fi
   fi
-  for process in "$pid" "$tls_service" "$socket_service" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
+  for process in "$pid" "$grpc_tls_service" "$grpc_service" "$tls_service" "$socket_service" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
     if [[ -n "$process" ]]; then
       kill "$process" 2>/dev/null || true
       wait "$process" 2>/dev/null || true
@@ -161,4 +165,10 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == websocket ]]; then
 fi
 if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == socket-tls ]]; then
   source ci/socket-tls.sh
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == grpc ]]; then
+  source ci/grpc.sh
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == grpc-tls ]]; then
+  source ci/grpc-tls.sh
 fi

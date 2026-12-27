@@ -88,7 +88,7 @@ function Variables({ environment, onClose, onSave }) {
   </column>
 }
 
-export default function Collection({ directory, preferred, timeout, trace, historyPath, workspace, socketCa }) {
+export default function Collection({ directory, preferred, timeout, trace, historyPath, workspace, socketCa, grpc }) {
   const [transfer, setTransfer] = useState(false)
   const [busy, setBusy] = useState(false)
   // Retain the last event reader across request switches. A single live
@@ -174,7 +174,7 @@ export default function Collection({ directory, preferred, timeout, trace, histo
           : active ? requests.filter(item => item === active || item.path === stream?.path).map(item =>
             <column key={item.path} hidden={item !== active}>
               <Request entry={item} path={item.path} drafts={drafts} runtime={runtime}
-                chooseFile={workspace?.chooseFile} environment={environment} timeout={timeout} trace={trace} socketCa={socketCa}
+                chooseFile={workspace?.chooseFile} environment={environment} timeout={timeout} trace={trace} socketCa={socketCa} grpc={grpc}
                 hidden={item !== active} onStreamPath={setStream} streamElsewhere={stream?.live && item.path !== stream.path}
                 onSaved={saved} onBusy={item === active ? setBusy : undefined} historyPath={historyPath} />
             </column>)

@@ -1,4 +1,4 @@
-# Bruno HTTP, GraphQL and WebSocket client on Nona
+# Bruno HTTP, GraphQL, WebSocket and gRPC client on Nona
 
 The [native entry](../native.js) opens a blank HTTP request. **Send** makes
 a real request through Nona's built-in `fetch`. Nothing is sent at startup.
@@ -241,6 +241,58 @@ supplies the field descriptions, selection parser and query generator.
 The native program bundles GraphQL.js 16.11.0 for introspection and validation.
 Only the [test service](../ci/graphql.mjs) needs Node.js at run time.
 
+## gRPC
+
+Open a gRPC `.bru` file, a collection or the **gRPC** scratch editor.
+In scratch mode **HTTP** returns to the original draft.
+
+1. Set **Server** to a host and port. Use `grpcs://` for TLS or `grpc://`
+   for plaintext. Without a scheme the client uses plaintext for loopback
+   and TLS for other hosts. Use **Metadata** for request fields, including
+   repeated keys and base64 values for names ending in `-bin`. Use **Auth**
+   for Basic or Bearer, preferably with variable references.
+2. **Discover** asks the server for services through reflection v1 or
+   v1alpha. This sends the enabled metadata and authentication to that
+   server. For local discovery, choose **Open proto** first. Imports can
+   come from the same directory or a directory selected with **Import path**.
+   **Reflection** switches back to the network. The client remembers
+   these choices per request while this collection stays open.
+3. Enter a method as `/package.Service/Method`, or search after discovery,
+   use **Next** and click **Use method**. **Template** adds a message
+   with the selected method's default fields. Edit it before sending.
+   Quote 64-bit integer values in JSON to preserve their precision.
+4. **Invoke** sends the selected message. Server streams update the
+   response panel as replies arrive. For client and bidirectional
+   streams, select or edit another message and choose **Send next**.
+   **Finish** ends input and keeps reading until the server finishes.
+   **Cancel** terminates this RPC.
+5. **Earlier**, **Later** and **Latest** browse replies. **Details**
+   displays response headers and trailers. **Save** writes the method,
+   metadata and messages to the original request. It preserves the saved
+   schema path. Opening a collection does not grant access to that path.
+
+To use a schema or trust bundle for the whole process, pass absolute paths.
+
+```sh
+./native --collection ./example --grpc-proto /work/ledger.proto --grpc-import /work/types
+./native --request ./secure.bru --grpc-ca /work/ca.pem
+```
+
+The CA option replaces the system roots for encrypted gRPC connections in
+this process. The hostname must match. It has no effect on other protocols.
+Nona 0.38.0 lacks an HTTP/2 client. The React editor starts the packaged
+[native Go transport](../transport/main.go) over private pipes for each RPC.
+It uses [gRPC](https://github.com/grpc/grpc-go) and
+[protocompile](https://github.com/bufbuild/protocompile).
+Local schemas have a 16 MiB budget and a 256-file limit. The display retains
+the latest 64 replies within four million UTF-16 units. For a long response,
+**Page** advances through the JSON and wraps to the start. Each decoded
+message has a 4 MiB limit. The launch deadline applies
+to the entire RPC. Lifecycle scripts, multiple import directories, client
+certificates, code export and the full protobuf manager remain open.
+The collection runner skips gRPC requests. Collection export stops when it
+encounters one.
+
 ## WebSocket
 
 Click **WebSocket** in the scratch editor for a temporary request, or open
@@ -371,7 +423,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the 31 files listed in the script to `client/upstream/` and checks
+downloads the 44 files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in

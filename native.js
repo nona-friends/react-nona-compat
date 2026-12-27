@@ -17,6 +17,17 @@ const preferred = envAt < 0 ? '' : args[envAt + 1]
 const historyAt = args.indexOf('--history')
 const historyPath = historyAt < 0 ? '' : args[historyAt + 1]
 const timeoutAt = args.indexOf('--timeout')
+function localPath(option, extension = '') {
+  const index = args.indexOf(option)
+  if (index === -1) return ''
+  const value = args[index + 1]
+  if (!value?.startsWith('/') || !value.endsWith(extension)) throw new Error(option + ' requires an absolute path' + (extension ? ' to a ' + extension + ' file' : ''))
+  return value
+}
+const schema = localPath('--grpc-proto', '.proto')
+const imports = localPath('--grpc-import')
+const grpcCa = localPath('--grpc-ca')
+const ca = grpcCa ? loadAuthority(grpcCa, '--grpc-ca').join('\n') : undefined
 const caAt = args.indexOf('--ws-ca')
 const socketCa = caAt < 0 ? undefined : loadAuthority(args[caAt + 1])
 const timeout = timeoutAt === -1 ? 15000 : Number(args[timeoutAt + 1])
@@ -35,9 +46,10 @@ if (historyAt >= 0 && (!historyPath || historyPath.startsWith('--') || trace || 
 }
 
 function Client({ chooseFile, chooseFolder }) {
-  const [root, setRoot] = useState({ directory, preferred, version: 0 })
-  const workspace = { chooseFile, chooseFolder, open: directory => setRoot({ directory, version: root.version + 1 }) }
-  const options = { timeout, trace, historyPath, workspace, socketCa }
+  const [root, setRoot] = useState(() => ({ directory, preferred, version: 0, sessions: new Map() }))
+  const workspace = { chooseFile, chooseFolder, open: directory => setRoot({ directory, version: root.version + 1, sessions: new Map() }) }
+  const grpc = { schema, imports, ca, chooseFile, chooseFolder, sessions: root.sessions }
+  const options = { timeout, trace, historyPath, workspace, socketCa, grpc }
   if (root.directory) return <Collection key={root.version} directory={root.directory} preferred={root.preferred} {...options} />
   return <Request path={path} {...options} />
 }
