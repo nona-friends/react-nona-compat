@@ -1,4 +1,61 @@
-# Bruno request headers on Nona
+# Bruno HTTP client on Nona
+
+The [native entry](../native.js) opens a blank HTTP request. **Send** makes
+a real request through Nona's built-in `fetch`. Nothing is sent at startup.
+For an existing standalone Bruno request or a different deadline, run
+
+```sh
+./native --request ./example.bru --timeout 10000
+```
+
+## Make a request
+
+1. Click the method to cycle through GET, POST, PUT, PATCH, DELETE, HEAD
+   and OPTIONS. Enter an absolute HTTP or HTTPS URL, including any query.
+2. Enter a header name and value. Use **Add** for another row, **Previous**
+   and **Next** to inspect rows, and **Enabled** to omit a header from the
+   request. **Remove** deletes the selected row from the draft.
+3. For JSON, click **No body** to select **JSON**, then type the body.
+   Typing directly into an empty request body selects plain text. Clear
+   the editor and cycle to **No body** to omit the body. An empty text
+   request retains its text/plain type. GET and HEAD require an empty editor.
+   An enabled Content-Type header takes precedence over the JSON default.
+4. Click **Send** or **Cancel**. A completed HTTP response, including a 4xx
+   or 5xx, has its own status, elapsed time, preview size, header table and
+   scrollable body. **More headers** cycles through four fields at a time.
+   **Older** and **Newer** navigate the last five completed responses in
+   this session. Connection failures, cancellations and timeouts have
+   separate messages. The default deadline is 15 seconds.
+5. If a file was opened, **Save** writes to that file. Sending uses the
+   current draft even before saving. Closing discards unsaved changes.
+   Scratch requests and response history exist only in memory.
+
+## File and transport limits
+
+The [file adapter](bru.js) handles a subset of Bruno v2 HTTP requests.
+Use an existing regular UTF-8 `.bru` file up to 1 MiB with two-space
+indentation, a named `meta` block, one method block and optional literal
+headers, text or JSON body and docs. A header name prefixed with `~`
+disables it. Unsupported blocks, inherited auth, templates and duplicate
+header names cause an error. The adapter checks for external changes
+before replacing the file. Reopen the file to pick up external edits.
+URL and header fields allow 1,024 Unicode characters each. The body allows
+65,535 UTF-16 code units. The adapter rejects invalid UTF-8 and NUL bytes.
+Saving replaces the file using a sibling temporary file with private permissions.
+
+The [HTTP adapter](http.js) returns redirects for inspection. TLS support
+depends on Nona 0.38.0. This check covers cleartext loopback HTTP only. The preview
+reads up to 32 KiB as UTF-8, marks larger responses as truncated and cancels
+the remaining stream. Embedded NUL bytes display as `\0`. Binary downloads,
+decompression, cookies, script execution and collection environments are
+outside this preview. Request data and saved files can contain plaintext.
+
+Use `--trace` only with synthetic test data. Trace mode limits sends to
+loopback and blocks common credential headers. It logs controls, visible
+response headers and a body excerpt. Responses can repeat submitted data.
+Never use it with personal files or secrets.
+
+## Upstream code and offline demo
 
 This experiment runs part of [Bruno's React client](https://github.com/usebruno/bruno/tree/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-app/src)
 against native controls. It uses Bruno's **Headers** JSX component, its
@@ -15,7 +72,8 @@ stay unmodified. The bundler reads the fixture as text, compiles upstream
 [MIT license](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/license.md)
 with copies of the bundle or executable.
 
-## Try it
+The live client uses Bruno's original response header component. Run
+`./native --demo` to open the earlier offline example.
 
 1. Replace the first value with `nona:42`. Toggle **Headers** twice to
    collapse and reopen the four visible rows.
@@ -28,7 +86,7 @@ with copies of the bundle or executable.
    **Previous** wraps to the last field. Only the two latest replies remain
    in memory.
 
-`App.jsx` supplies the editor, paging, history and offline echo. The echo
+`App.jsx` supplies the demo editor, paging, history and offline echo. The echo
 formats the 100 current headers as request timeline events and reads them
 back with Bruno's parser. It sends no traffic to the URL in the fixture.
 Only the literal header block of this fixture is supported. The Electron

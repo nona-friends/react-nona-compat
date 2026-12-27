@@ -1,0 +1,219 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import Headers from './upstream/packages/bruno-app/src/components/ResponsePane/Timeline/TimelineItem/Common/Headers/index.js'
+import { checkEditorText, loadRequest, saveRequest, validateRequest } from './bru.js'
+import { exchange, traceAllowed } from './http.js'
+
+const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+const emptyHeader = { name: '', value: '', enabled: true }
+const pageSize = 4
+
+function fileError(error) {
+  // Never surface raw filesystem errors, URLs or stack traces.
+  return ['BRU_IO', 'BRU_INVALID', 'BRU_UNSUPPORTED', 'BRU_CONFLICT'].includes(error?.code)
+    ? error.message : 'Could not open or update this request.'
+}
+
+function initial(path) {
+  if (!path) return {
+    request: { method: 'GET', url: '', headers: [], bodyType: 'none', body: '' },
+    note: 'Scratch request'
+  }
+  try {
+    return { request: loadRequest(path), note: 'Loaded' }
+  } catch (error) {
+    return { note: fileError(error) }
+  }
+}
+
+// Only the active operation may publish a result. Invalidate it before
+// aborting so a cancelled reader cannot replace a subsequent response.
+function useTransport(timeout, trace) {
+  const active = useRef(null)
+  const [status, setStatus] = useState('Ready')
+  const [history, setHistory] = useState([])
+  const [index, setIndex] = useState(-1)
+
+  function stop(message) {
+    const job = active.current
+    if (!job) return
+    active.current = null
+    clearTimeout(job.timer)
+    job.controller.abort()
+    if (message) setStatus(message)
+  }
+  useLayoutEffect(() => () => stop(), [])
+
+  async function send(draft) {
+    if (active.current) return
+    setIndex(-1)
+    let request
+    try {
+      request = validateRequest(draft)
+      if (trace && !traceAllowed(request)) {
+        setStatus('Trace requires a loopback URL and synthetic data without credentials.')
+        return
+      }
+    } catch (error) {
+      setStatus(fileError(error))
+      return
+    }
+
+    const job = { controller: new AbortController() }
+    active.current = job
+    setStatus('Sending')
+    job.timer = setTimeout(() => {
+      if (active.current === job) stop('Timed out')
+    }, timeout)
+    try {
+      const result = await exchange(request, job.controller.signal, trace)
+      if (active.current !== job) return
+      setHistory(previous => [result, ...previous.slice(0, 4)])
+      setIndex(0)
+      setStatus('Ready')
+    } catch {
+      if (active.current === job) setStatus('Network error')
+    } finally {
+      clearTimeout(job.timer)
+      if (active.current === job) active.current = null
+    }
+  }
+  return { send, cancel: () => stop('Cancelled'), status, history, index, setIndex }
+}
+
+function Response({ transport }) {
+  const { history, index, status, setIndex } = transport
+  const [first, setFirst] = useState(0)
+  const result = history[index]
+  const total = result ? result.headers.length : 0
+  const page = first >= total ? 0 : first
+  const next = page + pageSize
+  const summary = result
+    ? 'HTTP ' + result.status + '   /   ' + result.method + '   /   ' + result.elapsed +
+      ' ms   /   ' + result.bytes + ' B' + (result.truncated ? ' (truncated)' : '')
+    : status
+  return (
+    <column>
+      <row>
+        <text>{summary}</text>
+        <button width={90} disabled={status === 'Sending' || index + 1 >= history.length}
+          onClick={() => setIndex(index + 1)}>Older</button>
+        <button width={90} disabled={index < 1} onClick={() => setIndex(index - 1)}>Newer</button>
+      </row>
+      {result && (
+        <row>
+          <column>
+            <row>
+              <text>{total ? (page + 1) + ' - ' + Math.min(next, total) + ' of ' + total : 'No fields'}</text>
+              <button width={158} disabled={total <= pageSize}
+                onClick={() => setFirst(next >= total ? 0 : next)}>More headers</button>
+            </row>
+            <Headers headers={result.headers.slice(page, next)} variant="response" />
+          </column>
+          <textarea readOnly aria-label="Response body" height={248} value={result.text} />
+        </row>
+      )}
+    </column>
+  )
+}
+
+export default function Request({ path = '', timeout = 15000, trace = false }) {
+  const [document, setDocument] = useState(() => initial(path))
+  const [selected, setSelected] = useState(0)
+  const transport = useTransport(timeout, trace)
+  const { request, note } = document
+  if (!request) return <text>{note}</text>
+  const { method, headers, bodyType } = request
+  const header = headers[selected] || emptyHeader
+  const busy = transport.status === 'Sending'
+
+  function edit(patch) {
+    setDocument({ request: { ...request, ...patch }, note: path ? 'Unsaved changes' : 'Scratch request' })
+  }
+  function onText(apply, multiline = false) {
+    return event => {
+      const value = event.target.value
+      try {
+        checkEditorText(value, multiline)
+      } catch (error) {
+        // Retain the previous controlled value when the native edit is invalid.
+        setDocument({ request, note: fileError(error) })
+        return
+      }
+      apply(value)
+    }
+  }
+  function changeHeader(patch) {
+    const next = headers.slice()
+    next[selected] = { ...header, ...patch }
+    edit({ headers: next })
+  }
+  function add() {
+    setSelected(headers.length)
+    edit({ headers: [...headers, emptyHeader] })
+  }
+  function remove() {
+    setSelected(Math.max(0, selected - 1))
+    edit({ headers: headers.filter((_, index) => index !== selected) })
+  }
+  function save() {
+    try {
+      setDocument({ request: saveRequest(path, request), note: 'Saved' })
+    } catch (error) {
+      setDocument({ request, note: fileError(error) })
+    }
+  }
+  function changeBody(value) {
+    edit({ body: value, bodyType: value && bodyType === 'none' ? 'text' : bodyType })
+  }
+  function cycleBody() {
+    // Keep a nonempty body visible until the user explicitly clears it.
+    const next = bodyType === 'json' ? 'text' : bodyType === 'text' && !request.body ? 'none' : 'json'
+    edit({ bodyType: next })
+  }
+
+  return (
+    <column>
+      <row>
+        <text heading width={162}>Bruno   /   HTTP</text>
+        <text>{note}</text>
+        {path && <button width={104} onClick={save}>Save</button>}
+      </row>
+      <row>
+        <button width={106} onClick={() => edit({
+          method: methods[(methods.indexOf(method) + 1) % methods.length]
+        })}>{method}</button>
+        <text width={42}>URL</text>
+        <input aria-label="URL" value={request.url} onChange={onText(url => edit({ url }))} />
+        <button width={105} onClick={busy ? transport.cancel : () => transport.send(request)}>
+          {busy ? 'Cancel' : 'Send'}
+        </button>
+      </row>
+      <row>
+        <text>Request headers   /   {headers.length ? selected + 1 : 0} of {headers.length}</text>
+        <button width={106} disabled={!selected} onClick={() => setSelected(selected - 1)}>Previous</button>
+        <button width={82} disabled={selected + 1 >= headers.length} onClick={() => setSelected(selected + 1)}>Next</button>
+        <button width={78} onClick={add}>Add</button>
+        <button width={98} disabled={!headers.length} onClick={remove}>Remove</button>
+      </row>
+      <row>
+        <text width={50}>Name</text>
+        <input width={230} aria-label="Header name" value={header.name}
+          onChange={onText(name => changeHeader({ name }))} />
+        <text width={50}>Value</text>
+        <input aria-label="Header value" value={header.value}
+          onChange={onText(value => changeHeader({ value }))} />
+        <button width={105} disabled={!headers.length} onClick={() => changeHeader({ enabled: !header.enabled })}>
+          {header.enabled ? 'Enabled' : 'Disabled'}
+        </button>
+      </row>
+      <row>
+        <text>Request body</text>
+        <button width={130} onClick={cycleBody}>
+          {bodyType === 'none' ? 'No body' : bodyType === 'json' ? 'JSON' : 'Text'}
+        </button>
+      </row>
+      <textarea aria-label="Body" height={96} value={request.body} onChange={onText(changeBody, true)} />
+      <Response key={transport.index} transport={transport} />
+    </column>
+  )
+}

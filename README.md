@@ -1,12 +1,21 @@
 # react-nona-compat
 
-This preview runs [Bruno's request header inspector](client/README.md) in a
+This preview runs a [Bruno HTTP client](client/README.md) in a
 native GTK window. It combines React 19.0.0, react-reconciler 0.31.0 and
 [Nona 0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0).
-Edit any of the 100 sample headers, collapse the upstream table and compare
-two local replies. The echo runs in memory and sends no HTTP requests.
+Open an existing standalone `.bru` request or start with a blank editor.
+Send a real request, inspect the status, headers and body, or cancel a slow
+request. The [compatibility matrix](docs/compatibility.md) tracks the
+remaining work, including collections, authentication, scripts and other protocols.
 
-## Local GTK check
+![HTTP 201 response and a saved request in the native GTK window](docs/live.png)
+
+The [network check](ci/network.sh) runs a separate loopback HTTP service.
+It checks the bytes sent after an edit and restart, unique replies, a 422,
+cancellation, timeout, recovery and disconnection on close.
+It passed on Ubuntu 24.04 in WSL 1 with GTK 4.14.5 and Nona 0.38.0.
+
+## Earlier offline check
 
 The check collapsed and restored the original Headers component, replaced the first value with `nona42`, sent a local echo, advanced to fields 5–8, sent again and expanded the older reply. The second page and the 100-field count are visible below.
 
@@ -34,8 +43,10 @@ sha256sum -c SHA256SUMS
 ./native
 ```
 
-The executable needs no Node.js, browser, Electron or developer tools. The
-optional `--trace` argument logs visible text, including edits, for the CI fixture.
+The executable needs no Node.js, browser, Electron or developer tools.
+Use `./native --request ./example.bru` for an existing request or
+`./native --demo` for the old offline inspector. Reserve `--trace` for
+synthetic local tests. Responses can contain sensitive data.
 
 ## Build from source
 
@@ -46,13 +57,17 @@ SDK on PATH. Only the last two commands require the SDK or GTK.
 npm ci
 npm run prepare:client
 npm test
+npm run test:consumer
 nona build out/client.js --target linux-x64 -o out/native
 ./out/native
 ```
 
 The preparation step verifies the pinned Bruno inputs and MIT license.
 `npm test` builds both entries, drives the actual React tree through an
-in-memory GUI, checks the focused entry's identity and tests cleanup. The
+in-memory GUI, checks the focused entry's identity, tests cleanup and
+exercises file conflicts, round trips, encoding and input limits.
+`npm run test:consumer` installs a tarball into a separate temporary project
+and builds the README example. The
 same `out/probe.js` can be compiled for Windows x64 as a headless check.
 The hosted workflow builds the pinned Nona source compiler, drives GTK under
 Xvfb and saves screenshots, process logs and a checksummed archive.
@@ -79,7 +94,7 @@ Call `await bundle('entry.jsx', 'app.js')` from a build script that imports
 above. `mount` returns an object with an idempotent `unmount()`.
 
 The host supports function components, hooks, keyed children, rows, columns,
-text, buttons and controlled inputs. A small subset of HTML tags maps to
+text, buttons, controlled inputs and multiline text views. A small subset of HTML tags maps to
 native containers and labels. Inline button children flatten to a single
 label. There is no CSS engine, general DOM, hydration, portal or Suspense
 implementation. The sample replaces two SVG icons and the Electron shell.

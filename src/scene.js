@@ -1,7 +1,8 @@
 const roles = {
   div: 'column', column: 'column', row: 'row', section: 'row',
   table: 'column', tbody: 'column', tr: 'row', td: 'text',
-  button: 'button', input: 'entry', p: 'text', text: 'text', span: 'text', '#text': 'text'
+  button: 'button', input: 'entry', textarea: 'textview',
+  p: 'text', text: 'text', span: 'text', '#text': 'text'
 }
 
 function label(node) {
@@ -11,8 +12,13 @@ function label(node) {
 
 function properties(node, kind) {
   const p = node.props
-  if (kind === 'entry') {
-    return { text: p.value ?? '', accessibleName: p['aria-label'] ?? '', width: 'fill', height: 40 }
+  if (kind === 'entry' || kind === 'textview') {
+    const props = {
+      text: p.value ?? '', accessibleName: p['aria-label'] ?? '',
+      width: p.width ?? 'fill', height: p.height ?? (kind === 'entry' ? 40 : 100)
+    }
+    if (kind === 'textview') props.editable = !p.readOnly
+    return props
   }
   if (kind === 'button') {
     return { text: label(node), enabled: !p.disabled, width: p.width ?? 170, height: 40 }
@@ -70,8 +76,8 @@ export function scene(gui, options) {
           dispatch(() => node.props.onClick())
         }
       })
-      if (kind === 'entry') node.off = node.widget.on('input', event => {
-        if (closed) return
+      if (kind === 'entry' || kind === 'textview') node.off = node.widget.on('input', event => {
+        if (closed || node.props.readOnly) return
         node.previous.text = event.text
         const change = node.props.onChange
         dispatch(() => { if (change) change({ target: { value: event.text } }) })
@@ -94,12 +100,19 @@ export function scene(gui, options) {
   }
 
   function report() {
-    console.log('VIEW ' + live.filter(n => n.previous.text).map(n => n.previous.text).join('|'))
+    // Log control names instead of editable values. Multiline output must
+    // stay on one line so server text cannot impersonate control records.
+    const visible = live.filter(n => n.previous.text &&
+      n.kind !== 'entry' && (n.kind !== 'textview' || n.props.readOnly))
+    console.log('VIEW ' + visible.map(n => n.previous.text.slice(0, 1024)
+      .replace(/\r/g, '\\r').replace(/\n/g, '\\n')).join('|'))
     for (const n of live) {
-      if (n.kind !== 'button' && n.kind !== 'entry') continue
+      const input = n.kind === 'entry' || (n.kind === 'textview' && !n.props.readOnly)
+      if (n.kind !== 'button' && !input) continue
       const b = n.widget.bounds
       console.log('CONTROL ' + Math.round(b.x + b.width / 2) + ' ' +
-        Math.round(b.y + b.height / 2) + ' ' + n.kind + ' ' + n.previous.text)
+        Math.round(b.y + b.height / 2) + ' ' +
+        (input ? 'entry ' + n.previous.accessibleName : 'button ' + n.previous.text))
     }
   }
 
