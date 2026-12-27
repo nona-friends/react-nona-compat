@@ -11,6 +11,15 @@ Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
 OpenCollection YAML, the remaining script APIs, OAuth and other protocols.
 
+Choose [WebSocket](client/README.md#websocket) in the scratch editor or
+open a saved `.bru` WebSocket request. Send JSON, text or XML, inspect
+incoming frames and confirm the negotiated subprotocol. The [GTK test](ci/websocket.sh)
+edits a pinned Bruno fixture and checks actual wire bytes after reopening.
+The [WSS test](ci/socket-tls.sh) uses a temporary private CA and checks a
+successful exchange, an untrusted certificate and an IP address mismatch.
+
+![A WebSocket connection with a fragmented UTF-8 reply in Bruno on GTK](docs/websocket.png)
+
 For [server-sent events](client/README.md#server-sent-events), watch messages
 arrive, inspect JSON and raw data, and cancel or resend a live request.
 The [GTK test](ci/events.sh) keeps the HTTP response open until the first
@@ -77,11 +86,13 @@ Local ELF SHA-256 is `2eeeb7c50ed991dec2af1ae3f59ac5c794db19fc807f44500b4c274054
 
 ## Try the client
 
-On Ubuntu 24.04 x86-64 install GTK 4 and fonts. Download the
+On Ubuntu 24.04 x86-64 install GTK 4 and fonts. For Chinese, Japanese and
+Korean text, the test desktop uses `fonts-noto-cjk`. Download the
 `client-linux-x64` artifact from a successful [native check](https://github.com/nona-friends/react-nona-compat/actions/workflows/native.yml),
 unzip it and run these commands in the extracted directory.
 
 ```sh
+sha256sum -c client-linux-x64.tar.gz.sha256
 tar xzf client-linux-x64.tar.gz
 sha256sum -c SHA256SUMS
 ./native
@@ -127,7 +138,22 @@ same `out/probe.js` can be compiled for Windows x64 as a headless check.
 The hosted workflow builds the pinned Nona source compiler, drives GTK under
 Xvfb and saves screenshots, process logs and a checksummed archive.
 
+## Bundling libraries that use built-in modules
+
+The optional fourth argument to `bundle` allows a dependency to import
+specific modules supplied by Nona. For example, a package that uses
+`require('crypto')` and `import { Buffer } from 'node:buffer'` can use
+`await bundle('entry.jsx', 'app.js', {}, { builtins: ['crypto', 'buffer'] })`.
+Use bare module names in the list. The adapter resolves only those names
+through `process.getBuiltinModule`. The same options accept esbuild
+`inject` and `define` settings. See the [WebSocket build](client/ws-build.mjs)
+and the [isolated consumer check](ci/consumer.mjs).
+
 ## Use the renderer
+
+Download `compat-package` from the same successful run, unpack it and
+check `sha256sum -c react-nona-compat-*.tgz.sha256`. The tarball is the one
+installed and tested in a fresh project by CI.
 
 Run `npm pack` to make a local package. In a consumer, install the archive
 and use a JSX entry file like this one.

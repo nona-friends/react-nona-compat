@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -19,13 +20,23 @@ try {
   const example = readFileSync('README.md', 'utf8').replaceAll('\r', '')
     .split('```jsx\n')[1].split('```')[0]
   writeFileSync(join(dir, 'entry.jsx'), example)
+  writeFileSync(join(dir, 'bytes.js'), `
+    import { Buffer } from 'node:buffer'
+    const { createHash } = require('crypto')
+    if (createHash('sha256').update(Buffer.from('abc')).digest('hex') !==
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') throw Error('Bad module binding')
+  `)
   writeFileSync(join(dir, 'build.mjs'), `
     import { bundle } from 'react-nona-compat/build'
     await bundle('entry.jsx', 'app.js')
+    await bundle('bytes.js', 'bytes-bundled.js', {}, { builtins: ['buffer', 'crypto'] })
   `)
   execFileSync(process.execPath, ['build.mjs'], { stdio: 'inherit', cwd: dir, windowsHide: true })
+  execFileSync(process.execPath, ['bytes-bundled.js'], { stdio: 'inherit', cwd: dir, windowsHide: true })
   if (!readFileSync(join(dir, 'app.js'), 'utf8').includes('nona:gui')) throw new Error('Missing native entry')
   copyFileSync(join(dir, archive), resolve('out', archive))
+  const digest = createHash('sha256').update(readFileSync(join(dir, archive))).digest('hex')
+  writeFileSync(resolve('out', archive + '.sha256'), digest + '  ' + archive + '\n')
   console.log('PASS clean install and README build', archive)
 } finally {
   rmSync(dir, { recursive: true, force: true })

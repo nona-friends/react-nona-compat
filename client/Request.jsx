@@ -12,6 +12,7 @@ import { isRowBody } from './bodies.js'
 import { BodyEditor, BodySummary, BodyTypes } from './BodyEditor.jsx'
 import { useUploadApproval } from './BodyApproval.jsx'
 import EventStream from './EventStream.jsx'
+import SocketView, { emptySocket } from './SocketView.jsx'
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const emptyHeader = { name: '', value: '', enabled: true }
@@ -187,10 +188,15 @@ function Response({ transport, hidden }) {
   )
 }
 
-export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, chooseFile, onBusy, hidden, onStreamPath, streamElsewhere }) {
+export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, runtime, onSaved, historyPath, workspace, chooseFile, onBusy, hidden, onStreamPath, streamElsewhere, socketCa }) {
   const [transfer, setTransfer] = useState(false)
   const [changed, setChanged] = useState(false)
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
+  const [alternate, setAlternate] = useState(null)
+  function switchMode() {
+    setAlternate(document)
+    updateDocument(alternate || { request: emptySocket(), note: 'Scratch request' })
+  }
   const [localRuntime] = useState(() => new Map())
   const [scripts, setScripts] = useState(false)
   const [enabled, setEnabled] = useState(false)
@@ -275,7 +281,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
       const saved = saveRequest(path, request, { collection: !!entry })
       setDocument({ request: saved, note: 'Saved' })
       setChanged(false)
-      if (onSaved) onSaved(revision(saved._source), saved.bodyType === 'graphql' ? 'graphql' : 'http')
+      if (onSaved) onSaved(revision(saved._source), ['graphql', 'ws'].includes(saved.bodyType) ? saved.bodyType : 'http')
     } catch (error) {
       setDocument({ request, note: fileError(error) })
     }
@@ -301,6 +307,10 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     else edit({ auth: undefined })
   }
 
+  if (bodyType === 'ws') return <SocketView request={request} path={path} note={note}
+    onText={onText} edit={edit} save={save} entry={entry} environment={environment} timeout={timeout}
+    trace={trace} socketCa={socketCa} cycleAuth={cycleAuth} onStreamPath={onStreamPath} streamElsewhere={streamElsewhere}
+    onBusy={onBusy} leave={!path && switchMode} collections={workspace && (() => setTransfer(true))} />
   if (bodyPanel === 'types') return <BodyTypes request={request} close={() => setBodyPanel('')}
     apply={patch => { edit(patch); setVars(false); setBodyPanel(isRowBody(patch.bodyType) ? 'rows' : '') }} />
   if (bodyPanel === 'rows') return <BodyEditor request={request} edit={edit}
@@ -315,6 +325,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
       <row>
         <text heading width={215}>{graphql ? 'Bruno   /   GraphQL' : 'Bruno   /   HTTP'}</text>
         <text>{note}</text>
+        {!path && <button width={128} disabled={busy} onClick={switchMode}>WebSocket</button>}
         {workspace && <button width={132} disabled={busy} onClick={() => setTransfer(true)}>Collections</button>}
         <button width={110} disabled={busy} onClick={() => setScripts(true)}>Scripts</button>
         {path && <button width={104} onClick={save}>Save</button>}

@@ -160,7 +160,7 @@ export function saveEnvironment(path, environment) {
 // mergeVars and interpolate-vars apply collection < environment < folder
 // < request. Disabled rows do not mask an enabled parent. Unavailable secret
 // references do mask it, to avoid silently sending a different credential.
-function resolver(environment, variables, requestRows) {
+export function resolver(environment, variables, requestRows) {
   const values = new Map()
   function add(item) {
     if (item?.enabled === false) return

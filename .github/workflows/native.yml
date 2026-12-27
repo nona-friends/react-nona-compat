@@ -26,6 +26,7 @@ jobs:
           npm run prepare:client
           npm test
           npm run test:consumer
+          (cd out && sha256sum -c react-nona-compat-*.tgz.sha256)
           test -s out/client.js
       - uses: actions/checkout@v4
         with:
@@ -43,7 +44,7 @@ jobs:
       - name: Exercise the GTK window through X11
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgtk-4-1 fonts-dejavu-core xvfb xauth openbox xdotool dbus-x11 scrot xclip
+          sudo apt-get install -y --no-install-recommends libgtk-4-1 fonts-dejavu-core fonts-noto-cjk openssl xvfb xauth openbox xdotool dbus-x11 scrot xclip
           bash ci/desktop.sh 2>&1 | tee out/receipts/desktop.log
       - uses: actions/upload-artifact@v4
         if: always()
@@ -58,5 +59,14 @@ jobs:
           path: |
             out/client-linux-x64.tar.gz
             out/client-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: compat-package
+          path: |
+            out/react-nona-compat-*.tgz
+            out/react-nona-compat-*.tgz.sha256
           if-no-files-found: error
           retention-days: 7

@@ -6,6 +6,16 @@ const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/
 const target = new URL('./upstream/', import.meta.url)
 const sseParser = 'packages/bruno-electron/src/utils/sse-event-parser.js'
 const files = {
+  'e2e/tests/websockets/fixtures/collection/ws-test-request-with-headers.bru':
+    'fe9235b8c6fed22bd65cf16e2bf6afb06bbd08dce673ea3a2052bb2d66a773f0',
+  'e2e/tests/websockets/fixtures/collection/ws-test-request-with-subproto.bru':
+    '48712f1ca2ad8af2f74137160dd794b4ab6475002a643f9850b3a4cdd4d69996',
+  'e2e/tests/websockets/fixtures/collection/ws-test-request-with-query.bru':
+    'a64f2dcfcaa0d9a60028510dd6f57f256ac93503269d379ff8f4fc51cc59386f',
+  'e2e/tests/websockets/multi-message-bru/fixtures/collection/ws-multi-msg.bru':
+    'a2d0c053ec7acce94f74b7804a2b746f7e49e2d51af483a8346914e8509181bf',
+  'e2e/tests/websockets/variable-interpolation/fixtures/collection/ws-interpolation-test.bru':
+    'b7fc1f885f8a2d4b25dda9394b0efd04d17ba90598fdc67c75e33e9adc89bb3e',
   [sseParser]: 'a3279d410be805c1d5f9000a2c6a0235feb35960a3a230ae000716350dcf0405',
   'packages/bruno-tests/collection/echo/echo xml raw.bru': '9356b219a838b78afa6000ede915e78d6dd0c0b0a76c693490471a139cb761b8',
   'packages/bruno-tests/collection/file-binary/binary-upload-octet-stream.bru': '7645c9f07196df912edc715c7d7e50e30e4b66f42bdf726698eff0d20b7b9eab',

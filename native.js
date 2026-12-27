@@ -3,6 +3,7 @@ import { useState } from 'react'
 import Demo from './client/App'
 import Request from './client/Request'
 import Collection from './client/Collection.jsx'
+import { loadAuthority } from './client/socket.js'
 
 const args = process.argv
 const demo = args.includes('--demo')
@@ -16,6 +17,8 @@ const preferred = envAt < 0 ? '' : args[envAt + 1]
 const historyAt = args.indexOf('--history')
 const historyPath = historyAt < 0 ? '' : args[historyAt + 1]
 const timeoutAt = args.indexOf('--timeout')
+const caAt = args.indexOf('--ws-ca')
+const socketCa = caAt < 0 ? undefined : loadAuthority(args[caAt + 1])
 const timeout = timeoutAt === -1 ? 15000 : Number(args[timeoutAt + 1])
 if (requestAt !== -1 && (!path || path.startsWith('--') || demo)) {
   throw new Error('Choose --demo or --request <path.bru>')
@@ -34,13 +37,13 @@ if (historyAt >= 0 && (!historyPath || historyPath.startsWith('--') || trace || 
 function Client({ chooseFile, chooseFolder }) {
   const [root, setRoot] = useState({ directory, preferred, version: 0 })
   const workspace = { chooseFile, chooseFolder, open: directory => setRoot({ directory, version: root.version + 1 }) }
-  const options = { timeout, trace, historyPath, workspace }
+  const options = { timeout, trace, historyPath, workspace, socketCa }
   if (root.directory) return <Collection key={root.version} directory={root.directory} preferred={root.preferred} {...options} />
   return <Request path={path} {...options} />
 }
 
 mount(process.getBuiltinModule('nona:gui'), demo ? Demo : Client, {
-  title: demo ? 'Bruno | Header inspector' : 'Bruno | HTTP client',
+  title: demo ? 'Bruno | Header inspector' : 'Bruno | API client',
   props: tools => tools,
   width: demo ? 940 : directory ? 1190 : 970,
   height: demo ? 620 : historyPath ? 788 : 740,

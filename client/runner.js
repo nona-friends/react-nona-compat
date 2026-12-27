@@ -3,8 +3,12 @@ import { loadRequest, readBruSource } from './bru.js'
 import { loadCollection, revision } from './collection.js'
 import { scriptedExchange } from './scripts.js'
 
+// Bruno's RunnerResults/RunConfigurationPanel disables WebSocket and gRPC
+// items. Neither can be dispatched by the HTTP collection runner.
+const runnable = entry => entry.type !== 'ws' && entry.type !== 'grpc'
+
 export function selectEntries(entries, include, exclude) {
-  return entries.filter(entry => isRequestTagsIncluded(entry.tags || [], include, exclude))
+  return entries.filter(entry => runnable(entry) && isRequestTagsIncluded(entry.tags || [], include, exclude))
 }
 
 function pause(milliseconds, signal) {
@@ -63,6 +67,7 @@ export async function runCollection(entries, {
     throw new Error('Invalid runner settings')
   }
   if (signal?.aborted) return 'Cancelled'
+  entries = entries.filter(runnable)
   if (!entries.length) return 'Completed'
   // Compare the original selection including inherited controls and tags.
   // Never evaluate changed file contents with credentials from this run.

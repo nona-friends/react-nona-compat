@@ -1,4 +1,4 @@
-# Bruno HTTP and GraphQL client on Nona
+# Bruno HTTP, GraphQL and WebSocket client on Nona
 
 The [native entry](../native.js) opens a blank HTTP request. **Send** makes
 a real request through Nona's built-in `fetch`. Nothing is sent at startup.
@@ -241,6 +241,50 @@ supplies the field descriptions, selection parser and query generator.
 The native program bundles GraphQL.js 16.11.0 for introspection and validation.
 Only the [test service](../ci/graphql.mjs) needs Node.js at run time.
 
+## WebSocket
+
+Click **WebSocket** in the scratch editor for a temporary request, or open
+an existing WebSocket `.bru` file. In scratch mode, **HTTP** switches back
+to the original editor. Each editor keeps its own text. Disconnect before
+changing the endpoint, headers, credentials or timers.
+
+1. Enter a `ws://` or `wss://` URL including any query string. Add
+   handshake headers under **Headers**. For subprotocols, use one or more
+   `Sec-WebSocket-Protocol` rows with comma-separated names in preference
+   order. **Auth** supports Basic and Bearer. Use **Settings** to set
+   connection and pong deadlines and the periodic ping interval in milliseconds.
+2. Click **Connect**. The status line shows the negotiated protocol.
+   **Ping** sends a manual control frame. The counters distinguish incoming
+   pings from replies to client pings. The client answers server pings
+   automatically.
+3. Use **New msg**, **Next msg** and **Previous msg** to select a message.
+   The type button cycles through text, JSON and XML. **Send message** sends
+   the selected text with variables expanded. The editor retains the template.
+   **Save** updates the file's message blocks and selection. Bruno strips
+   leading and trailing whitespace when reading saved content. Remove it
+   before saving. The viewer keeps the 256 most recent messages in memory.
+4. **Earlier** and **Later** inspect incoming and outgoing messages.
+   **Latest** follows the conversation. View JSON in indented or raw form.
+   Binary replies appear in Base64. **Sent** indicates a completed local write.
+   **Disconnect** starts a normal close. **Reconnect** opens a fresh session
+   and resets the message log.
+
+For a private WebSocket deployment, launch with
+`./native --request ./secure.bru --ws-ca /absolute/path/ca.pem`.
+This selects a PEM certificate bundle of up to 1 MiB for the process's
+WSS connections in place of the default roots. The server identity still
+has to match the URL. Only supply certificates you trust. The option
+leaves HTTP requests and the system trust store unchanged.
+
+The client uses [Bruno's pinned ws version](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-requests/package.json)
+for message framing and Nona's HTTP upgrade and TLS sockets for transport.
+The [WebSocket scenario](../ci/websocket.sh) exercises a separate loopback
+server. The [TLS scenario](../ci/socket-tls.sh) checks the certificate
+chain and server identity before HTTP. This preview limits individual
+messages to 1 MiB and display text to 65,535 UTF-16 units. Compression,
+binary sends, scripts on sockets and concurrent live requests remain open.
+The runner excludes sockets. Export stops if a collection includes a socket.
+
 ## Server-sent events
 
 Send an HTTP request to a server returning `Content-Type: text/event-stream`.
@@ -327,7 +371,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the 26 files listed in the script to `client/upstream/` and checks
+downloads the 31 files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in

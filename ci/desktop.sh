@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 case ${SCENARIO:-all} in
-  all|demo|network|collection|graphql|scripts|transfer|uploads|events) ;;
+  all|demo|network|collection|graphql|scripts|transfer|uploads|events|websocket|socket-tls) ;;
   *) echo 'Unknown GTK scenario' >&2; exit 2 ;;
 esac
 log=out/receipts
@@ -21,6 +21,8 @@ script_service=''
 transfer_service=''
 upload_service=''
 event_service=''
+socket_service=''
+tls_service=''
 events=''
 timeout 8 bash -c 'until xdotool getdisplaygeometry >/dev/null 2>&1; do sleep .05; done'
 openbox >"$log/openbox.log" 2>&1 &
@@ -35,8 +37,10 @@ cleanup() {
     if [[ -n "$transfer_service" ]]; then tail -30 "$log/transfer-server.log" || true; fi
     if [[ -n "$upload_service" ]]; then tail -30 "$log/uploads-server.log" || true; fi
     if [[ -n "$event_service" ]]; then tail -30 "$log/events-server.log" || true; fi
+    if [[ -n "$socket_service" ]]; then tail -30 "$log/websocket-server.log" || true; fi
+    if [[ -n "$tls_service" ]]; then tail -30 "$log/socket-tls-server.log" || true; fi
   fi
-  for process in "$pid" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
+  for process in "$pid" "$tls_service" "$socket_service" "$event_service" "$upload_service" "$transfer_service" "$script_service" "$graph" "$fixture" "$wm"; do
     if [[ -n "$process" ]]; then
       kill "$process" 2>/dev/null || true
       wait "$process" 2>/dev/null || true
@@ -151,4 +155,10 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == uploads ]]; then
 fi
 if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == events ]]; then
   source ci/events.sh
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == websocket ]]; then
+  source ci/websocket.sh
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == socket-tls ]]; then
+  source ci/socket-tls.sh
 fi

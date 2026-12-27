@@ -3,6 +3,7 @@
 import { parseAssertions } from './assertions.js'
 import { parseVariables, variablesText } from './graphql.js'
 import { bodyBlock, checkBodyRows, isRowBody, parseBodyRows, renderBodyRows } from './bodies.js'
+import { checkWebSocket, readWsMessage, readWsSettings, updateWebSocket } from './ws-file.js'
 
 const fs = process.getBuiltinModule('node:fs')
 const methods = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options']
@@ -120,15 +121,19 @@ function fields(lines, allowed) {
 // Never pass the interpolated copy to the file writer.
 const expression = /\{\{\s*[^{}\r\n]+?\s*\}\}/g
 
-function check({ method, url, headers, body, bodyType, bodyRows, auth, graphqlVariables = '' }, template = false) {
-  if (typeof method !== 'string' || !methods.includes(method.toLowerCase())) {
+function check(request, template = false) {
+  const { method, url, headers, body, bodyType, bodyRows, auth, graphqlVariables = '' } = request
+  const socket = bodyType === 'ws'
+  if (socket ? method !== 'WS' : typeof method !== 'string' || !methods.includes(method.toLowerCase())) {
     unsupported('Unsupported HTTP method.')
   }
   checkEditorText(url)
   const target = template ? url.replace(expression, 'var') : url
   if (/[\s\\{}#]/.test(target)) invalid('Invalid URL or unresolved variable.')
   if (!template || target === url) {
-    if (!/^https?:\/\//i.test(url)) invalid('Use an absolute HTTP(S) URL.')
+    if (socket) {
+      if (!/^wss?:\/\//i.test(url)) invalid('Use an absolute ws:// or wss:// URL.')
+    } else if (!/^https?:\/\//i.test(url)) invalid('Use an absolute HTTP(S) URL.')
     let parsed
     try { parsed = new URL(url) } catch { invalid('Invalid request URL.') }
     if (parsed.username || parsed.password) unsupported('Credentials in URLs are unsupported.')
@@ -144,7 +149,7 @@ function check({ method, url, headers, body, bodyType, bodyRows, auth, graphqlVa
     }
     const key = row.name.toLowerCase()
     if (key === '__proto__') unsupported('Header cannot round-trip through Bruno.')
-    if (seen.has(key)) unsupported('Duplicate header names are unsupported.')
+    if (seen.has(key) && !(socket && key === 'sec-websocket-protocol')) unsupported('Duplicate header names are unsupported.')
     seen.add(key)
     if (reserved.includes(key) || (key === 'accept-encoding' && row.value !== 'identity')) {
       unsupported('This header is managed by the HTTP transport.')
@@ -158,7 +163,10 @@ function check({ method, url, headers, body, bodyType, bodyRows, auth, graphqlVa
   if (body.includes('\r') || (!template && body.includes('{{'))) {
     unsupported('Unresolved variable or unsupported line ending in body.')
   }
-  if (bodyType !== 'none' && !bodyModes.includes(bodyType)) unsupported('Unsupported body type.')
+  if (socket) checkWebSocket(request, template, checkEditorText)
+  else if (request.messages !== undefined || (bodyType !== 'none' && !bodyModes.includes(bodyType))) {
+    unsupported('Unsupported body type.')
+  }
   if (isRowBody(bodyType)) {
     if (body !== '') unsupported('Clear the text body before using form fields or files.')
     checkBodyRows(bodyType, bodyRows, template)
@@ -221,7 +229,8 @@ function parse(path, source, options) {
     const match = /^([a-z:-]+)[ \t]*\{[ \t]*$/.exec(lines[i])
     if (!match) unsupported('Unsupported .bru syntax or comment.')
     const kind = match[1]
-    const key = methods.includes(kind) ? 'request'
+    const key = methods.includes(kind) || kind === 'ws' ? 'request'
+      : kind === 'body:ws' ? 'messages'
       : bodyBlocks.includes(kind) ? 'body'
       : kind === 'body:graphql:vars' ? 'graphqlVars'
       : ['auth:basic', 'auth:bearer'].includes(kind) ? 'auth' : kind
@@ -229,7 +238,7 @@ function parse(path, source, options) {
         !['meta', 'headers', 'docs', 'params:query', 'vars:pre-request', 'assert', 'settings'].includes(key)) {
       unsupported('This request contains unsupported .bru blocks.')
     }
-    if (blocks[key]) invalid('Duplicate .bru block.')
+    if (blocks[key] && key !== 'messages') invalid('Duplicate .bru block.')
     if ((key === 'body' || key === 'graphqlVars' || isScriptBlock(key)) &&
         (!lines[i].endsWith('{') || lines[i + 1] === '')) {
       unsupported('Use an opener without trailing spaces and indent blank text lines.')
@@ -239,7 +248,9 @@ function parse(path, source, options) {
       if (lines[i] && !lines[i].startsWith('  ')) unsupported('Use two-space .bru indentation.')
     }
     if (i === lines.length) invalid('Unclosed .bru block.')
-    blocks[key] = { kind, start, end: i, rows: lines.slice(start + 1, i) }
+    const block = { kind, start, end: i, rows: lines.slice(start + 1, i) }
+    if (key === 'messages') (blocks.messages ??= []).push(block)
+    else blocks[key] = block
   }
   if (!blocks.meta || !blocks.request) invalid('Missing metadata or request block.')
   const rows = []
@@ -252,19 +263,24 @@ function parse(path, source, options) {
   }
   if (inTags) invalid('Unclosed tags list.')
   const meta = fields(rows, ['name', 'type', 'seq'])
-  if (!meta.name || (meta.type && !['http', 'graphql'].includes(meta.type))) {
-    unsupported('Expected a named HTTP or GraphQL request.')
+  const socket = meta.type === 'ws'
+  if (!meta.name || (meta.type && !['http', 'graphql', 'ws'].includes(meta.type))) {
+    unsupported('Expected a named HTTP, GraphQL or WebSocket request.')
+  }
+  if (socket !== (blocks.request.kind === 'ws') || (!socket && blocks.messages) || (socket && blocks.body)) {
+    invalid('WebSocket metadata, request and body blocks must match.')
   }
   // Bruno's own graphql/mutation.bru includes these default settings.
-  if (blocks.settings) {
+  if (blocks.settings && !socket) {
     const settings = fields(blocks.settings.rows, ['encodeUrl', 'timeout'])
     if ((settings.encodeUrl ?? 'true') !== 'true' || (settings.timeout ?? '0') !== '0') {
       unsupported('Custom request settings are unsupported.')
     }
   }
   const http = fields(blocks.request.rows, ['url', 'body', 'auth'])
+  if (socket && http.body !== undefined && http.body !== 'ws') invalid('Use body: ws for WebSocket messages.')
   const authType = http.auth || 'none'
-  const inherited = authType === 'inherit' && options?.collection
+  const inherited = authType === 'inherit' && (socket || options?.collection)
   if (!inherited && !['none', 'basic', 'bearer'].includes(authType)) {
     unsupported('Unsupported auth. Open the collection for inherited settings.')
   }
@@ -283,7 +299,7 @@ function parse(path, source, options) {
     const enabled = !name.startsWith('~')
     headers.push({ name: enabled ? name : name.slice(1), value: line.slice(pos + 1).trim(), enabled })
   }
-  const bodyType = http.body ?? 'none'
+  const bodyType = socket ? 'ws' : http.body ?? 'none'
   if ((meta.type === 'graphql') !== (bodyType === 'graphql') ||
       (blocks.graphqlVars && bodyType !== 'graphql')) invalid('GraphQL request and body types must match.')
   if (blocks.body ? blocks.body.kind !== bodyBlock(bodyType) : bodyType === 'json') {
@@ -293,6 +309,10 @@ function parse(path, source, options) {
   const body = isRowBody(bodyType) ? '' : bodyLines.map(line => line.slice(2)).join('\n')
   const request = { path, name: meta.name, method: blocks.request.kind.toUpperCase(),
     url: http.url, headers, body, bodyType, _source: source }
+  if (socket) {
+    request.messages = (blocks.messages || []).map(readWsMessage)
+    if (blocks.settings) request.settings = readWsSettings(fields(blocks.settings.rows, ['timeout', 'keepAliveInterval']))
+  }
   if (isRowBody(bodyType)) request.bodyRows = parseBodyRows(bodyType, bodyLines)
   if (bodyType === 'graphql') {
     request.graphqlVariables = (blocks.graphqlVars?.rows || []).map(line => line.slice(2)).join('\n')
@@ -328,6 +348,9 @@ function parse(path, source, options) {
 function render(document, edits) {
   const { request, blocks, lines, bom, eol } = document
   const { method, url, headers, body, bodyType, auth, graphqlVariables = '' } = validateRequest(edits, true)
+  if ((bodyType === 'ws') !== (request.bodyType === 'ws')) {
+    unsupported('Cannot convert between HTTP and WebSocket files.')
+  }
   if (request.graphqlVariables && edits.graphqlVariables === undefined) {
     invalid('Clear GraphQL variables explicitly before removing them.')
   }
@@ -343,6 +366,7 @@ function render(document, edits) {
     if (block) updates.push({ index: block.start, size: block.end - block.start + 1, rows })
     else if (rows.length) updates.push({ index: after.end + 1, size: 0, rows: ['', ...rows] })
   }
+  if (bodyType === 'ws') updateWebSocket(document, edits, updates, replace)
   if (edits.scripts !== undefined) {
     const scripts = edits.scripts
     if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts) ||
@@ -379,7 +403,12 @@ function render(document, edits) {
   const mode = auth?.type || (edits.inherit ? 'inherit' : 'none')
   if (method !== request.method || url !== request.url || bodyType !== request.bodyType ||
       mode !== (request.auth?.type || (request.inherit ? 'inherit' : 'none'))) {
-    replace('request', [method.toLowerCase() + ' {', '  url: ' + url, '  body: ' + bodyType, '  auth: ' + mode, '}'])
+    const rows = [method.toLowerCase() + ' {', '  url: ' + url]
+    // Older WS files select their body implicitly through body:ws blocks.
+    if (bodyType !== 'ws' || blocks.request.rows.some(row => /^\s*body\s*:/.test(row))) {
+      rows.push('  body: ' + bodyType)
+    }
+    replace('request', rows.concat('  auth: ' + mode, '}'))
   }
   if (JSON.stringify(auth) !== JSON.stringify(request.auth)) {
     replace('auth', !auth ? [] : ['auth:' + auth.type + ' {', ...(auth.type === 'basic'
