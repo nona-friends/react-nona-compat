@@ -5,6 +5,8 @@ native GTK window. It combines React 19.0.0, react-reconciler 0.31.0 and
 [Nona 0.38.0](https://github.com/nona-friends/nona/releases/tag/v0.38.0).
 Open a `bruno.json` collection, an existing `.bru` request or a blank editor.
 Select an environment, edit template variables and send real HTTP requests.
+Open a GraphQL schema, build a nested operation with Bruno's original
+query builder and edit JSON variables. See [GraphQL](client/README.md#graphql).
 Run a selection by tag and inspect failed assertions. The
 [compatibility matrix](docs/compatibility.md) tracks remaining work, including
 OpenCollection YAML, scripts, OAuth, import/export and other protocols.
@@ -20,6 +22,11 @@ edits across restarts, scope precedence, Basic and Bearer authentication,
 tag filtering, assertion failures, stopping a run and cancelling during a delay.
 It copies a [saved response preview](docs/restored.png) from a new GTK process
 and checks the private history file before and after clearing it.
+The [GraphQL scenario](ci/graphql.sh) runs against a local GraphQL.js schema.
+It checks a partial error, a generated query, an inventory mutation and
+introspection denial, then executes two original Bruno requests as a collection.
+
+![Building a nested query with an ID argument in GTK](docs/graphql.png)
 
 ## Earlier offline check
 

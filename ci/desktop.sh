@@ -6,12 +6,13 @@ if [[ ${1:-} != display ]]; then
   (cd out && sha256sum -c SHA256SUMS)
   ldd out/native | tee "$log/libraries.txt"
   export LANG=C.UTF-8 GDK_BACKEND=x11 GSK_RENDERER=cairo
-  exec timeout -k 5 90 dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' bash ci/desktop.sh display
+  exec timeout -k 5 150 dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' bash ci/desktop.sh display
 fi
 
 tmp=$(mktemp -d "$PWD/out/session.XXXXXXXX")
 pid=''
 fixture=''
+graph=''
 events=''
 openbox >"$log/openbox.log" 2>&1 &
 wm=$!
@@ -22,7 +23,7 @@ cleanup() {
     if [[ -n "$events" ]]; then tail -40 "$events" || true; fi
     if [[ -n "$fixture" ]]; then tail -30 "$log/fixture.log" || true; fi
   fi
-  for process in "$pid" "$fixture" "$wm"; do
+  for process in "$pid" "$graph" "$fixture" "$wm"; do
     if [[ -n "$process" ]]; then
       kill "$process" 2>/dev/null || true
       wait "$process" 2>/dev/null || true
@@ -113,7 +114,7 @@ if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == demo ]]; then
   close_app
   echo 'PASS GTK demo and clean exit'
 fi
-if [[ ${SCENARIO:-all} != demo ]]; then
+if [[ ${SCENARIO:-all} != demo && ${SCENARIO:-all} != graphql ]]; then
   python3 -B -u ci/fixture.py "$tmp" >"$log/fixture.log" 2>&1 &
   fixture=$!
   timeout 15 bash -c 'until test -s "$1"; do kill -0 "$2" || exit 1; sleep .05; done' _ "$tmp/url" "$fixture"
@@ -122,4 +123,7 @@ if [[ ${SCENARIO:-all} != demo ]]; then
   [[ -z "$pid" ]]
   kill -0 "$fixture"
   echo 'PASS GTK network and clean exit'
+fi
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == graphql ]]; then
+  source ci/graphql.sh
 fi

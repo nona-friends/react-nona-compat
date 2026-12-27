@@ -15,11 +15,14 @@
     "prepare:client": "node client/fetch.mjs",
     "build": "node build.mjs",
     "test:consumer": "node ci/consumer.mjs",
-    "test": "npm run build && node out/probe.js && node client/bru.test.mjs && node client/environment.test.mjs && node client/collection.test.mjs && node client/assertions.test.mjs && node client/runner.test.mjs && node client/history.test.mjs"
+    "test": "npm run build && node out/probe.js && node client/bru.test.mjs && node client/environment.test.mjs && node client/collection.test.mjs && node client/assertions.test.mjs && node client/runner.test.mjs && node client/history.test.mjs && node client/graphql.test.mjs && node client/schema.test.mjs"
   },
   "dependencies": {
     "esbuild": "0.25.10",
     "react": "19.0.0",
     "react-reconciler": "0.31.0"
+  },
+  "devDependencies": {
+    "graphql": "16.11.0"
   }
 }

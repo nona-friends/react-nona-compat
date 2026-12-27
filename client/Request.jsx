@@ -6,6 +6,7 @@ import { resolveRequest } from './environment.js'
 import { evaluateAssertions } from './assertions.js'
 import { revision } from './collection.js'
 import { appendHistory, loadHistory, saveHistory } from './history.js'
+import Schema from './Schema.jsx'
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const emptyHeader = { name: '', value: '', enabled: true }
@@ -164,6 +165,8 @@ function Response({ transport }) {
 export default function Request({ path = '', timeout = 15000, trace = false, entry, environment, drafts, onSaved, historyPath }) {
   const [document, updateDocument] = useState(() => drafts?.get(path) || initial(path, entry))
   const [authPanel, setAuthPanel] = useState(false)
+  const [builder, setBuilder] = useState(false)
+  const [vars, setVars] = useState(false)
   function setDocument(next) {
     if (drafts) {
       if (next.note === 'Saved') drafts.delete(path)
@@ -176,6 +179,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   const { request, note } = document
   if (!request) return <text>{note}</text>
   const { method, headers, bodyType, auth } = request
+  const graphql = bodyType === 'graphql'
   const header = headers[selected] || emptyHeader
   const busy = transport.status === 'Sending'
 
@@ -212,7 +216,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     try {
       const saved = saveRequest(path, request, { collection: !!entry })
       setDocument({ request: saved, note: 'Saved' })
-      if (onSaved) onSaved(revision(saved._source))
+      if (onSaved) onSaved(revision(saved._source), saved.bodyType === 'graphql' ? 'graphql' : 'http')
     } catch (error) {
       setDocument({ request, note: fileError(error) })
     }
@@ -221,8 +225,15 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     edit({ body: value, bodyType: value && bodyType === 'none' ? 'text' : bodyType })
   }
   function cycleBody() {
+    if (graphql && request.graphqlVariables) {
+      setDocument({ request, note: 'Clear variables before changing the body type.' })
+      setVars(true)
+      return
+    }
+    setVars(false)
     // Keep a nonempty body visible until the user explicitly clears it.
-    const next = bodyType === 'json' ? 'text' : bodyType === 'text' && !request.body ? 'none' : 'json'
+    const next = graphql ? (request.body ? 'text' : 'none')
+      : bodyType === 'json' ? 'text' : bodyType === 'text' && !request.body ? 'none' : 'json'
     edit({ bodyType: next })
   }
   function cycleAuth() {
@@ -231,15 +242,18 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     else edit({ auth: undefined })
   }
 
+  if (builder) return <Schema key={environment?.path || ''} request={request} environment={environment} variables={entry?.variables}
+    timeout={timeout} trace={trace} close={() => setBuilder(false)}
+    apply={patch => { edit(patch); setVars(false); setBuilder(false) }} />
   return (
     <column>
       <row>
-        <text heading width={180}>Bruno   /   HTTP</text>
+        <text heading width={215}>{graphql ? 'Bruno   /   GraphQL' : 'Bruno   /   HTTP'}</text>
         <text>{note}</text>
         {path && <button width={104} onClick={save}>Save</button>}
       </row>
       <row>
-        <button width={106} onClick={() => edit({
+        <button width={106} disabled={graphql} onClick={() => edit({
           method: methods[(methods.indexOf(method) + 1) % methods.length]
         })}>{method}</button>
         <text width={42}>URL</text>
@@ -288,12 +302,22 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
       </row>
       </column>}
       <row>
-        <text>Request body</text>
+        <text>{graphql ? vars ? 'GraphQL variables   /   JSON' : 'GraphQL operation' : 'Request body'}</text>
+        {graphql ? <>
+          <button width={124} disabled={busy} onClick={() => setBuilder(true)}>Schema</button>
+          <button width={124} onClick={() => setVars(!vars)}>{vars ? 'Query' : 'Variables'}</button>
+        </> : <button width={124} onClick={() => {
+          setVars(false)
+          edit({ method: 'POST', bodyType: 'graphql', graphqlVariables: '' })
+        }}>GraphQL</button>}
         <button width={130} onClick={cycleBody}>
-          {bodyType === 'none' ? 'No body' : bodyType === 'json' ? 'JSON' : 'Text'}
+          {graphql ? 'Exit GraphQL' : bodyType === 'none' ? 'No body' : bodyType === 'json' ? 'JSON' : 'Text'}
         </button>
       </row>
-      <textarea aria-label="Body" height={96} value={request.body} onChange={onText(changeBody, true)} />
+      {graphql && vars
+        ? <textarea key="variables" aria-label="GraphQL variables" height={96} value={request.graphqlVariables}
+          onChange={onText(graphqlVariables => edit({ graphqlVariables }), true)} />
+        : <textarea key="body" aria-label="Body" height={96} value={request.body} onChange={onText(changeBody, true)} />}
       {!!historyPath && <row>
         <text hint>{transport.historyError || (transport.saving
           ? 'Saving response previews in plain text for this request.'

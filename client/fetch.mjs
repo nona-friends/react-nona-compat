@@ -5,6 +5,9 @@ const revision = '67a5b488e918d35f7d44c8660b4c15dd63bf6510'
 const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/'
 const target = new URL('./upstream/', import.meta.url)
 const files = {
+  'packages/bruno-tests/collection/graphql/mutation.bru': '2b7924c6e18e83da86a84883f4c94f0f758fe5c959d848e7e1bca78d9701ac9d',
+  'packages/bruno-tests/collection/graphql/spacex.bru': '79adfb0397bf66509f90486c11671e74fd62cb61bb11956c52b79e89500b26e7',
+  'packages/bruno-app/src/utils/graphql/queryBuilder.js': '8b110cf1740bfdbed71cb33a76bfa25094512f8f9afe6529a06fea73fea60f21',
   'packages/bruno-common/src/tags/index.ts': 'e54cf5e289d4f285f56a6ec07602906e54659bb171e23d727c1eaa171b08db81',
   'license.md': '8891070a847e5047bf77d38d88d7dfbab1beab41e37c802b9f5b23f2bbb9c7be',
   'packages/bruno-app/src/components/ResponsePane/Timeline/TimelineItem/Common/Headers/index.js':

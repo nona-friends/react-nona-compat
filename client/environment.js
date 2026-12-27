@@ -1,4 +1,5 @@
 import { checkEditorText, readBruSource, replaceBruSource, validateRequest } from './bru.js'
+import { variablesText } from './graphql.js'
 
 // Bruno v2 envToJson/jsonToEnv at the client/fetch.mjs revision. Secret
 // declarations are references only. This adapter never consults process.env,
@@ -187,7 +188,7 @@ function resolver(environment, variables, requestRows) {
   function jsonValue(value) {
     try { JSON.parse(value) } catch { fail('Invalid JSON variable or request body.') }
   }
-  function expand(text, json = false) {
+  function expand(text, json = false, graphql = false) {
     if (typeof text !== 'string') fail('Expected a text field.')
     if (!text.includes('{{')) return text
     const parts = []
@@ -202,18 +203,18 @@ function resolver(environment, variables, requestRows) {
       if (close < 0) fail('Unclosed variable reference.')
       const literal = text.slice(position, index)
       let value = lookup(text.slice(index + 2, close).trim())
-      if (json) {
+      if (json || graphql) {
         for (const character of literal) {
           if (escaped) escaped = false
-          else if (character === '\\') escaped = true
+          else if (character === '\\' && quoted) escaped = true
           else if (character === '"') quoted = !quoted
         }
-        if (escaped) fail('Invalid escape before a JSON variable.')
+        if (escaped) fail('Invalid escape before a variable.')
         // Inside a string only insert escaped text. Outside, require one
         // complete JSON value, never a comma or injected sibling property.
         if (quoted) value = JSON.stringify(value).slice(1, -1)
-        else jsonValue(value)
-        skeleton.push(literal, quoted ? 'x' : 'null')
+        else if (json) jsonValue(value)
+        if (json) skeleton.push(literal, quoted ? 'x' : 'null')
       }
       parts.push(literal, value)
       position = close + 2
@@ -238,8 +239,11 @@ export function resolveRequest(request, environment = null, variables = []) {
   }
   const isJSON = request.bodyType === 'json' || headers.some(h =>
     h.name.toLowerCase() === 'content-type' && h.value.split(';')[0].toLowerCase().includes('json'))
+  const graphql = request.bodyType === 'graphql'
   const result = { method: request.method, url: expand(request.url), headers,
-    body: expand(request.body, isJSON), bodyType: request.bodyType }
+    body: expand(request.body, !graphql && isJSON, graphql), bodyType: request.bodyType }
+  if (graphql) result.graphqlVariables = expand(variablesText(request.graphqlVariables), true)
+  else if (request.graphqlVariables) fail('Clear GraphQL variables before changing the body type.')
   if (request.auth) {
     const { type, username, password, token } = request.auth
     if (type === 'basic') result.auth = { type, username: expand(username), password: expand(password) }

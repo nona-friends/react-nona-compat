@@ -1,6 +1,7 @@
 // Bruno v2, pinned in fetch.mjs. See packages/bruno-lang/v2/src/bruToJson.js
 // and jsonToBru.js. Disk headers use "~", unlike the bulk editor's "//".
 import { parseAssertions } from './assertions.js'
+import { parseVariables, variablesText } from './graphql.js'
 
 const fs = process.getBuiltinModule('node:fs')
 const methods = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options']
@@ -92,7 +93,7 @@ function fields(lines, allowed) {
 // Never pass the interpolated copy to the file writer.
 const expression = /\{\{\s*[^{}\r\n]+?\s*\}\}/g
 
-function check({ method, url, headers, body, bodyType, auth }, template = false) {
+function check({ method, url, headers, body, bodyType, auth, graphqlVariables = '' }, template = false) {
   if (typeof method !== 'string' || !methods.includes(method.toLowerCase())) {
     unsupported('Unsupported HTTP method.')
   }
@@ -130,7 +131,18 @@ function check({ method, url, headers, body, bodyType, auth }, template = false)
   if (body.includes('\r') || (!template && body.includes('{{'))) {
     unsupported('Unresolved variable or unsupported line ending in body.')
   }
-  if (!['none', 'json', 'text'].includes(bodyType)) unsupported('Unsupported body type.')
+  if (!['none', 'json', 'text', 'graphql'].includes(bodyType)) unsupported('Unsupported body type.')
+  if (bodyType === 'graphql') {
+    if (method.toLowerCase() !== 'post') unsupported('GraphQL requires POST.')
+    if (!template && !body.trim()) invalid('Enter a GraphQL query or mutation.')
+    checkEditorText(graphqlVariables, true)
+    if (graphqlVariables.includes('\r')) invalid('Use LF line endings in GraphQL variables.')
+    const json = variablesText(graphqlVariables)
+    if (!json.includes('{{')) parseVariables(json)
+    else if (!template) invalid('Unresolved GraphQL variable.')
+  } else if (graphqlVariables !== '') {
+    unsupported('Clear GraphQL variables before changing the body type.')
+  }
   if (bodyType !== 'none' && ['get', 'head'].includes(method.toLowerCase())) {
     unsupported('GET and HEAD requests cannot have a body.')
   }
@@ -157,7 +169,8 @@ function check({ method, url, headers, body, bodyType, auth }, template = false)
 // Apply the editor's implicit body selector before either sending or saving.
 export function validateRequest(request, template = false) {
   let bodyType = request.bodyType ?? 'none'
-  if (request.body === '' && (bodyType === 'json' || ['GET', 'HEAD'].includes(request.method))) bodyType = 'none'
+  if (request.body === '' && bodyType !== 'graphql' &&
+      (bodyType === 'json' || ['GET', 'HEAD'].includes(request.method))) bodyType = 'none'
   if (request.body && bodyType === 'none') bodyType = 'text'
   const result = { ...request, bodyType }
   check(result, template)
@@ -176,13 +189,14 @@ function parse(path, source, options) {
     if (!match) unsupported('Unsupported .bru syntax or comment.')
     const kind = match[1]
     const key = methods.includes(kind) ? 'request'
-      : ['body:json', 'body:text'].includes(kind) ? 'body'
+      : ['body:json', 'body:text', 'body:graphql'].includes(kind) ? 'body'
+      : kind === 'body:graphql:vars' ? 'graphqlVars'
       : ['auth:basic', 'auth:bearer'].includes(kind) ? 'auth' : kind
-    if (key === kind && !['meta', 'headers', 'docs', 'vars:pre-request', 'assert'].includes(key)) {
+    if (key === kind && !['meta', 'headers', 'docs', 'vars:pre-request', 'assert', 'settings'].includes(key)) {
       unsupported('This request contains unsupported blocks, settings or scripts.')
     }
     if (blocks[key]) invalid('Duplicate .bru block.')
-    if (key === 'body' && (!lines[i].endsWith('{') || lines[i + 1] === '')) {
+    if ((key === 'body' || key === 'graphqlVars') && (!lines[i].endsWith('{') || lines[i + 1] === '')) {
       unsupported('Use a body opener without trailing spaces and indent blank body lines.')
     }
     const start = i
@@ -203,7 +217,16 @@ function parse(path, source, options) {
   }
   if (inTags) invalid('Unclosed tags list.')
   const meta = fields(rows, ['name', 'type', 'seq'])
-  if (!meta.name || (meta.type && meta.type !== 'http')) unsupported('Expected a named HTTP request.')
+  if (!meta.name || (meta.type && !['http', 'graphql'].includes(meta.type))) {
+    unsupported('Expected a named HTTP or GraphQL request.')
+  }
+  // Bruno's own graphql/mutation.bru includes these default settings.
+  if (blocks.settings) {
+    const settings = fields(blocks.settings.rows, ['encodeUrl', 'timeout'])
+    if ((settings.encodeUrl ?? 'true') !== 'true' || (settings.timeout ?? '0') !== '0') {
+      unsupported('Custom request settings are unsupported.')
+    }
+  }
   const http = fields(blocks.request.rows, ['url', 'body', 'auth'])
   const authType = http.auth || 'none'
   const inherited = authType === 'inherit' && options?.collection
@@ -226,12 +249,17 @@ function parse(path, source, options) {
     headers.push({ name: enabled ? name : name.slice(1), value: line.slice(pos + 1).trim(), enabled })
   }
   const bodyType = http.body ?? 'none'
-  if (blocks.body ? blocks.body.kind !== 'body:' + bodyType : !['none', 'text'].includes(bodyType)) {
+  if ((meta.type === 'graphql') !== (bodyType === 'graphql') ||
+      (blocks.graphqlVars && bodyType !== 'graphql')) invalid('GraphQL request and body types must match.')
+  if (blocks.body ? blocks.body.kind !== 'body:' + bodyType : !['none', 'text', 'graphql'].includes(bodyType)) {
     invalid('The body selector must match its body block.')
   }
   const body = (blocks.body?.rows || []).map(line => line.slice(2)).join('\n')
   const request = { path, name: meta.name, method: blocks.request.kind.toUpperCase(),
     url: http.url, headers, body, bodyType, _source: source }
+  if (bodyType === 'graphql') {
+    request.graphqlVariables = (blocks.graphqlVars?.rows || []).map(line => line.slice(2)).join('\n')
+  }
   if (auth) request.auth = auth
   if (blocks.assert) request.assertions = parseAssertions(blocks.assert.rows)
   if (inherited) request.inherit = true
@@ -251,15 +279,25 @@ function parse(path, source, options) {
 
 function render(document, edits) {
   const { request, blocks, lines, bom, eol } = document
-  const { method, url, headers, body, bodyType, auth } = validateRequest(edits, true)
+  const { method, url, headers, body, bodyType, auth, graphqlVariables = '' } = validateRequest(edits, true)
+  if (request.graphqlVariables && edits.graphqlVariables === undefined) {
+    invalid('Clear GraphQL variables explicitly before removing them.')
+  }
 
   // Replace only edited blocks. Keep spacing, metadata, docs and unchanged
   // payloads verbatim, even if the original lacks a final newline.
   const updates = []
-  function replace(key, rows) {
+  function replace(key, rows, after = blocks.request) {
     const block = blocks[key]
     if (block) updates.push({ index: block.start, size: block.end - block.start + 1, rows })
-    else updates.push({ index: blocks.request.end + 1, size: 0, rows: ['', ...rows] })
+    else if (rows.length) updates.push({ index: after.end + 1, size: 0, rows: ['', ...rows] })
+  }
+  if ((bodyType === 'graphql') !== (request.bodyType === 'graphql')) {
+    const type = bodyType === 'graphql' ? 'graphql' : 'http'
+    const meta = blocks.meta
+    const row = meta.rows.findIndex(line => /^type\s*:/.test(line.trim()))
+    updates.push({ index: row < 0 ? meta.end : meta.start + 1 + row, size: row < 0 ? 0 : 1,
+      rows: ['  type: ' + type] })
   }
   const mode = auth?.type || (edits.inherit ? 'inherit' : 'none')
   if (method !== request.method || url !== request.url || bodyType !== request.bodyType ||
@@ -270,6 +308,11 @@ function render(document, edits) {
     replace('auth', !auth ? [] : ['auth:' + auth.type + ' {', ...(auth.type === 'basic'
       ? ['  username: ' + auth.username, '  password: ' + auth.password]
       : ['  token: ' + auth.token]), '}'])
+  }
+  if (graphqlVariables !== (request.graphqlVariables ?? '') ||
+      (bodyType !== 'graphql' && blocks.graphqlVars)) {
+    replace('graphqlVars', !graphqlVariables ? [] : ['body:graphql:vars {',
+      ...graphqlVariables.split('\n').map(line => '  ' + line), '}'], blocks.body)
   }
   if (body !== request.body || bodyType !== request.bodyType) {
     replace('body', !body ? [] :

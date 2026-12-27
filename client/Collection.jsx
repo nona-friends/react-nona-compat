@@ -122,8 +122,8 @@ export default function Collection({ directory, preferred, timeout, trace, histo
     setActive(item)
     setNote('')
   }
-  function saved(revision) {
-    const next = { ...active, revision }
+  function saved(revision, type) {
+    const next = { ...active, revision, type }
     setRequests(requests.map(entry => entry === active ? next : entry))
     setActive(next)
   }

@@ -1,3 +1,5 @@
+import { graphqlBody } from './graphql.js'
+
 const previewLimit = 32768
 const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
 
@@ -51,7 +53,7 @@ export async function readPreview(body) {
   return { text: preview.text, bytes, truncated: truncated || preview.truncated }
 }
 
-export async function exchange(request, signal, trace) {
+export async function fetchResponse(request, signal) {
   const headers = request.headers.filter(h => h.enabled).map(h => [h.name, h.value])
   const auth = request.auth
   if (auth?.type === 'basic') {
@@ -60,15 +62,20 @@ export async function exchange(request, signal, trace) {
   } else if (auth?.type === 'bearer') {
     headers.push(['Authorization', 'Bearer ' + auth.token])
   }
-  const body = request.bodyType === 'none' ? undefined : request.body
+  const body = request.bodyType === 'none' ? undefined
+    : request.bodyType === 'graphql' ? graphqlBody(request) : request.body
   if (body !== undefined && !headers.some(h => h[0].toLowerCase() === 'content-type')) {
-    headers.push(['Content-Type', request.bodyType === 'json' ? 'application/json' : 'text/plain'])
+    const json = request.bodyType === 'json' || request.bodyType === 'graphql'
+    headers.push(['Content-Type', json ? 'application/json' : 'text/plain'])
   }
-
-  const start = Date.now()
-  const response = await fetch(request.url, {
+  return fetch(request.url, {
     method: request.method, headers, body, signal, redirect: 'manual'
   })
+}
+
+export async function exchange(request, signal, trace) {
+  const start = Date.now()
+  const response = await fetchResponse(request, signal)
   const preview = await readPreview(response.body)
   const fields = []
   response.headers.forEach((value, name) => {

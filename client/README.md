@@ -1,4 +1,4 @@
-# Bruno HTTP client on Nona
+# Bruno HTTP and GraphQL client on Nona
 
 The [native entry](../native.js) opens a blank HTTP request. **Send** makes
 a real request through Nona's built-in `fetch`. Nothing is sent at startup.
@@ -84,6 +84,38 @@ unless an assertion fails. Transport errors and timeouts fail the request.
    current draft even before saving. Closing discards unsaved changes.
    Scratch requests and the default response history exist only in memory.
 
+## GraphQL
+
+Open a Bruno GraphQL request or choose **GraphQL** in an existing editor.
+This sets POST. Enter a query or mutation, then choose **Variables** to edit
+a JSON object. **Query** returns to the operation. Both inputs support Bruno
+templates. Variables may contain JSON comments. **Save** writes the source
+templates into `body:graphql` and `body:graphql:vars` blocks. **Send** submits
+the resolved query and variables in one JSON body. Inspect both `data` and
+`errors` in the response even if the status is 200. Clear the variables
+before using **Exit GraphQL**.
+
+**Schema** sends an introspection POST using the current URL, enabled
+headers, environment and authentication. It can read up to 8 MiB. The
+schema is separate from response history. Use **Find a field**, **Next field**
+and **Open type** to browse fields and documentation. Enter argument values,
+then select **Add field** on the desired children. **Up** returns to the
+parent. The **Query** button switches to **Mutation** when the schema offers it.
+
+Review the generated operation and variables before selecting **Use query**.
+This replaces both editors in memory. **Discard** keeps the original text.
+The builder regenerates one operation and can change formatting, names and
+variable layout. For aliases, directives, named fragments or multiple operations,
+use the text editor or explicitly choose **Reset fields** to start over.
+Recursive paths, lists of input objects, subscriptions and schema file import
+remain incomplete. The operation and variables editors each accept up to
+65,535 UTF-16 units.
+
+The original [Bruno query builder](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-app/src/utils/graphql/queryBuilder.js)
+supplies the field descriptions, selection parser and query generator.
+The native program bundles GraphQL.js 16.11.0 for introspection and validation.
+Only the [test service](../ci/graphql.mjs) needs Node.js at run time.
+
 ## Response history
 
 Pass `--history "$HOME/.bruno-previews.json"` alongside `--request` or
@@ -109,7 +141,7 @@ omits the request URL, request body and arbitrary headers.
 The [file adapter](bru.js) handles a subset of Bruno v2 HTTP requests.
 Use an existing regular UTF-8 `.bru` file up to 1 MiB with two-space
 indentation, a named `meta` block, one method block and optional
-headers, text or JSON body, docs, static assertions, auth and variables.
+headers, text, JSON or GraphQL body, docs, static assertions, auth and variables.
 A header name prefixed with `~` disables it. Unsupported blocks, inherited
 credentials, scripts and duplicate header names cause an error.
 The adapter checks for external changes
@@ -139,7 +171,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the six files listed in the script to `client/upstream/` and checks
+downloads the ten files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in
