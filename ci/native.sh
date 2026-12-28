@@ -12,6 +12,7 @@ echo "client=$(git rev-parse HEAD) compiler=$revision"
   npm run build
   node dist/cli.js --version
 )
+timeout -k 15 180 node out/nona/dist/cli.js build out/consumer.js --target linux-x64 -o out/consumer-native
 sha256sum out/client.js
 bash ci/script-host.sh
 bash ci/grpc-host.sh

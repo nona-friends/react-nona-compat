@@ -25,12 +25,22 @@ tap() {
   xdotool mousemove --window "$wid" "$1" "$2" click 1
   sleep .17
 }
-journal_copy() {
-  printf '%s' sentinel | xclip -selection clipboard -in
-  tap "$1" "$2"
-  xdotool key --clearmodifiers ctrl+a ctrl+c
-  sleep .1
-  timeout 2 xclip -selection clipboard -out
+journal_expect() {
+  local actual
+  for _ in {1..6}; do
+    kill -0 "$pid"
+    # xclip forks a selection owner. Keep its stdout out of the command
+    # substitution so a missed Ctrl+C cannot keep the capture pipe open.
+    printf '%s' sentinel | xclip -selection clipboard -in >/dev/null
+    tap "$1" "$2"
+    xdotool key --clearmodifiers ctrl+a ctrl+c
+    sleep .1
+    if actual=$(timeout 2 xclip -selection clipboard -out) && [[ "$actual" == "$3" ]]; then
+      return 0
+    fi
+  done
+  echo "GTK field at $1,$2 did not match in ${events##*/} (line ${BASH_LINENO[0]})" >&2
+  return 1
 }
 journal_input() {
   tap "$1" "$2"
@@ -78,12 +88,7 @@ journal_input 673 86 'draft-must-survive'
 tap 207 444
 capture journal-list
 journal_body() {
-  local actual
-  actual=$(journal_copy 831 "$1")
-  if [[ $actual != '{"reply":"authorized-'"$2"'"}' ]]; then
-    echo 'Unexpected saved body in GTK' >&2
-    return 1
-  fi
+  journal_expect 831 "$1" '{"reply":"authorized-'"$2"'"}'
 }
 journal_body 444 "${bearer[2]}"
 tap 1116 129 # next page
@@ -93,9 +98,9 @@ tap 993 86 # only failed assertions
 tap 1117 206
 journal_body 360 "${bearer[1]}"
 tap 963 250 # open the source, without resending
-[[ $(journal_copy 670 86) == "$(cat "$tmp/url")/bearer" ]]
+journal_expect 670 86 "$(cat "$tmp/url")/bearer"
 tap 120 279
-[[ $(journal_copy 670 86) == 'draft-must-survive' ]]
+journal_expect 670 86 'draft-must-survive'
 tap 207 444
 journal_input 330 86 "${basic[2]}"
 journal_body 315 "${basic[2]}"
@@ -134,7 +139,7 @@ for id in "${basic[1]}" "${basic[3]}" "${bearer[@]}" "$unrelated"; do
   grep -Fq "authorized-$id" "$journal"
 done
 tap 1090 40 # back to editor with the in-memory draft and updated list
-[[ $(journal_copy 673 86) == 'draft-must-survive' ]]
+journal_expect 673 86 'draft-must-survive'
 journal_body 510 "${basic[3]}"
 tap 1014 418 # older skips the removed reply
 journal_body 510 "${basic[1]}"
@@ -165,7 +170,7 @@ concurrent=$(<"$tmp/basic")
 before=$(sha256sum "$journal")
 tap 878 372
 [[ $(sha256sum "$journal") == "$before" ]]
-tap 525 40 # standalone History
+tap 386 40 # standalone History, immediately left of Collections
 journal_body 360 "$concurrent"
 tap 595 40 # Refresh repairs the stale editor state
 tap 877 40 # Back to editor

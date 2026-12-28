@@ -21,10 +21,27 @@ function fail(error) { throw error }
 export function mount(gui, Component, options = {}) {
   const { props = {}, ...windowOptions } = options
   const host = scene(gui, windowOptions)
+  try {
+    return mountComponent(host, Component, props)
+  } catch (error) {
+    try { host.unmount() } catch { /* Preserve the original startup error. */ }
+    throw error
+  }
+}
+
+function mountComponent(host, Component, props) {
   const initial = typeof props === 'function'
     ? props({ chooseFile: host.chooseFile, chooseFolder: host.chooseFolder }) : props
   const context = {}
   let priority = NoEventPriority
+  let starting = true
+  let failure
+  // React rethrows exceptions from its error callback on a timer. Report an
+  // initial render failure synchronously before opening an empty window.
+  function uncaught(error) {
+    if (!starting) throw error
+    failure = { error }
+  }
   const renderer = reconciler({
     rendererVersion: '0.1.0',
     rendererPackageName: 'react-nona-compat',
@@ -36,7 +53,9 @@ export function mount(gui, Component, options = {}) {
     getChildHostContext: identity,
     getPublicInstance: identity,
     prepareForCommit: () => null,
-    resetAfterCommit: host.commit,
+    // Let open() own the first native commit, including partial cleanup
+    // if a widget constructor throws. React has finished its commit by then.
+    resetAfterCommit: () => { if (!starting) host.commit() },
     createInstance: (type, props) => ({ type, props, children: [] }),
     createTextInstance: text => ({ type: '#text', text, children: [], props: {} }),
     shouldSetTextContent: no,
@@ -66,12 +85,14 @@ export function mount(gui, Component, options = {}) {
     NotPendingTransition: null
   })
 
-  const root = renderer.createContainer(host.root, ConcurrentRoot, null, false, null, '', fail, fail, fail, null)
+  const root = renderer.createContainer(host.root, ConcurrentRoot, null, false, null, '', uncaught, fail, fail, null)
   function render(element) {
     renderer.updateContainerSync(element, root, null, null)
     renderer.flushSyncWork()
   }
   render(createElement(Component, initial))
+  if (failure) throw failure.error
+  starting = false
   return host.open(fn => {
     renderer.flushSyncFromReconciler(fn)
     // A controlled input can reject an edit without scheduling a React commit.

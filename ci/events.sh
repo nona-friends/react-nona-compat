@@ -94,7 +94,8 @@ close_app
 event_private=$(mktemp -d)
 history="$event_private/events.json"
 event_text() {
-  printf '%s' sentinel | xclip -selection clipboard -in
+  # Keep the background clipboard owner from holding $(event_text) open.
+  printf '%s' sentinel | xclip -selection clipboard -in >/dev/null
   xdotool mousemove --window "$wid" 570 590 click 1
   xdotool key --clearmodifiers ctrl+a ctrl+c
   sleep .2

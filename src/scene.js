@@ -17,7 +17,8 @@ function properties(node, kind) {
     const props = {
       text: p.value ?? '', accessibleName: p['aria-label'] ?? '',
       width: p.width ?? 'fill', height: p.height ?? (kind === 'textview' ? 100 : 40),
-      enabled: !p.disabled
+      // Only a Nona textview has a separate editable property.
+      enabled: !p.disabled && (kind === 'textview' || !p.readOnly)
     }
     if (kind === 'textview') props.editable = !p.readOnly
     return props
@@ -37,7 +38,7 @@ function properties(node, kind) {
     return { background: '#edf5f6', padding: 10, radius: 8, align: 'stretch' }
   }
   return { gap: kind === 'row' ? 10 : 6, align: 'stretch', width: p.width ?? 'fill',
-    ...(p.panel ? { background: '#edf5f6', padding: 12, radius: 8 } : {}) }
+    background: p.panel ? '#edf5f6' : '#00000000', padding: p.panel ? 12 : 0, radius: p.panel ? 8 : 0 }
 }
 
 // A framework node keeps its Element across commits, including focused entries.
@@ -47,6 +48,7 @@ export function scene(gui, options) {
   let live = []
   let closed = false
   let opened = false
+  let attached = false
   let dispatch
   let destroy
   const root = { type: 'column', props: {}, children: [] }
@@ -77,6 +79,7 @@ export function scene(gui, options) {
       node.widget.dispose()
       node.widget = null
     }
+    seen.push(node)
     if (!node.widget) {
       node.widget = new gui.Element(kind, props, children)
       const widget = node.widget
@@ -104,7 +107,6 @@ export function scene(gui, options) {
     node.previous = props
     node.last = children
     node.kind = kind
-    seen.push(node)
     return node.widget
   }
 
@@ -128,6 +130,9 @@ export function scene(gui, options) {
   function commit() {
     if (closed) return
     const seen = []
+    // Before setRoot succeeds the window owns none of these widgets.
+    // Track even a partial first tree if construction or binding fails.
+    if (!opened) live = seen
     sync(root, seen)
     for (const old of live) {
       if (seen.includes(old)) continue
@@ -143,12 +148,18 @@ export function scene(gui, options) {
     if (closed) return
     closed = true
     try {
-      destroy()
+      destroy?.()
     } finally {
-      for (const n of live) if (n.off) n.off()
-      live = []
-      win.dispose()
-      if (trace) console.log('CLOSED')
+      try {
+        for (const n of live) if (n.off) n.off()
+        if (!attached) {
+          for (let i = live.length - 1; i >= 0; i--) live[i].widget?.dispose()
+        }
+      } finally {
+        live = []
+        win.dispose()
+        if (trace) console.log('CLOSED')
+      }
     }
   }
 
@@ -156,7 +167,9 @@ export function scene(gui, options) {
     dispatch = run
     destroy = teardown
     commit()
-    win.setRoot(root.widget).open()
+    win.setRoot(root.widget)
+    attached = true
+    win.open()
     opened = true
     if (trace) {
       report()
@@ -173,5 +186,5 @@ export function scene(gui, options) {
     if (!opened || closed) throw new Error('Folder selection requires an open window')
     return win.chooseFolder(options)
   }
-  return { root, commit, open, chooseFile, chooseFolder }
+  return { root, commit, open, unmount, chooseFile, chooseFolder }
 }
