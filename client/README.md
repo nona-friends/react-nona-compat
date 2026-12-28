@@ -1,7 +1,7 @@
 # Bruno HTTP, GraphQL, WebSocket and gRPC client on Nona
 
 The [native entry](../native.js) opens a blank HTTP request. **Send** makes
-a real request through Nona's built-in `fetch`. Nothing is sent at startup.
+a real request through Nona's HTTP client. Nothing is sent at startup.
 For an existing standalone Bruno request or a different deadline, run
 
 ```sh
@@ -34,14 +34,19 @@ of interleaved Postman items. Postman export uses Bruno's runner order.
 
 | Format | Supported subset |
 | --- | --- |
-| Bruno JSON v1 | Folders, requests, documentation, tags, assertions, scripts and flow, scoped auth and variables, named environments with literal variables and empty secret references. |
-| Postman v2.0 and v2.1, export v2.1 | Folders, documentation, plain collection variables, URL strings or objects, disabled headers and query rows, scoped auth, raw text, XML, JSON, GraphQL, URL-encoded fields, multipart and binary file references. |
+| Bruno JSON v1 | Folders, requests, documentation, tags, assertions, scripts and flow, scoped auth, variables and headers, request header omissions, named environments with literal variables and empty secret references. |
+| Postman v2.0 and v2.1, export v2.1 | Folders, documentation, plain collection variables, URL strings or objects, disabled request headers and query rows, automatic header omissions, scoped auth, raw text, XML, JSON, GraphQL, URL-encoded fields, multipart and binary file references. |
 
 Both formats preserve Basic, Bearer and API key settings at their original
 level. In Postman, omitted auth inherits from the parent and `noauth` stops
 inheritance. Check the chosen scope before moving a request into a new folder.
 
-Keep active query parameters in the URL. Examples, custom transport settings
+Use Bruno JSON for collections with headers on a folder or the collection
+itself. Postman export stops if either contains header rows, including
+inactive ones. For individual requests the converter maps Bruno's
+`settings.omitHeaders` to Postman's `protocolProfileBehavior.disabledSystemHeaders`.
+
+Keep active query parameters in the URL. Examples, other transport settings
 and OpenCollection YAML remain unsupported. Both formats record local paths.
 They do not copy the referenced files. Check paths after moving a collection.
 Use Bruno JSON to preserve SPARQL, binary file alternatives and per-file
@@ -75,6 +80,15 @@ with no host modules, filesystem, network or Node bindings. Its JS heap is
 limited to 64 MiB. Each phase gets one second of execution, with a three-second
 process alarm and 4 MiB per pipe. These limits do not provide OS-level
 isolation for hostile code. Keep the verified helper next to the client.
+
+**Pre request** scripts see the merged headers before variable expansion.
+Use `req.setHeader('X-Region', 'west')` to set a value for this send,
+`req.deleteHeader('X-Region')` to remove one, or
+`req.deleteHeaders(['X-Region', 'Accept'])` to remove several. Deleting
+  `Accept` or `Content-Type` this way also suppresses its automatic value.
+  Removing `Authorization` suppresses Basic or Bearer authentication for
+  this send. A later `req.setHeader` can supply a new value. These changes leave the saved
+headers and [omission settings](#header-rules) intact.
 
 For example, use this in **Post response** for a JSON reply.
 
@@ -166,9 +180,13 @@ mode before sending.
    These `vars:pre-request` values are single-line literals without leading
    or trailing spaces. Names must be unique within the scope. Disabled
    rows leave lower-priority values available.
-5. Choose **Save settings** or, for a missing settings file, **Create file**.
-   This writes only the selected file. Credentials and variables are plain
-   text on disk. The variable fields also show their values on screen.
+5. Choose **Add header** or browse with **Prev header** and **Next header**.
+   Enter a name and a single-line value such as `{{region}}`. Toggle
+   **Active** or **Inactive**, or choose **Delete row**. Check which
+   requests inherit the value before saving.
+6. Choose **Save settings** or, for a missing settings file, **Create file**.
+   This writes only the selected file. Credentials, variables and headers
+   are plain text on disk. Variable and header values are visible on screen.
 
 ![Folder settings with a Bearer token reference and a local variable](../docs/scopes.png)
 
@@ -178,6 +196,43 @@ It refuses linked settings files, ignored targets and conflicting edits.
 If you switch scopes, reload or go back with unsaved settings, choose
 **Keep editing** or **Discard changes**. This prompt applies only to the
 settings you are editing.
+
+### Header rules
+
+Open **Header rules** in HTTP or GraphQL. Use **Earlier** and **Later** to
+inspect the active parent headers and their source files. These values
+are templates before scripts run. Edit the source in [Scopes](#scopes).
+For WebSocket handshakes and gRPC metadata, choose **Inherited** when
+parent headers are available. Protocol restrictions still apply.
+
+Header names match case-insensitively. An enabled request row wins over
+the nearest folder, then outer folders, then the collection. Within a
+folder or collection the last active row of the same name wins. Disabling
+a row lets the next active value through. For example, disabling a request's
+`x-region` reveals its folder's `X-Region`. **No auth** affects the
+authentication settings only. Check for explicit `Authorization` headers
+in parent files before sending.
+
+![Source of an inherited header and automatic HTTP header controls](../docs/header-rules.png)
+
+Under **Automatic headers**, choose **Omit** or **Restore** for each HTTP
+default. Select **Back to request** and **Save** to persist the list in
+`settings.omitHeaders`. Omitting a default keeps any explicit value from a
+request, parent or script. To remove an inherited value for a single send,
+use a trusted [pre-request script](#scripts-and-tests).
+
+| Header | Native HTTP default |
+| --- | --- |
+| `User-Agent` | `bruno-runtime/2.0.0` |
+| `Accept` | `application/json, text/plain, */*` |
+| `Accept-Encoding` | `identity` because the preview cannot decompress responses |
+| `Connection` | `keep-alive` |
+| `Host` | Required. The transport derives it from the URL. |
+
+These controls apply to HTTP and GraphQL. The [native defaults](default-headers.js)
+use Bruno's [header list](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/packages/bruno-common/src/headers/default-headers.ts).
+Bruno advertises compression. Leave `Accept-Encoding` at `identity` if
+you need to read the reply as text.
 
 ### Reload and recover drafts
 
@@ -483,8 +538,9 @@ The [file adapter](bru.js) handles a subset of Bruno v2 HTTP requests.
 Use an existing regular UTF-8 `.bru` file up to 1 MiB with two-space
 indentation, a named `meta` block, one method block and optional
 headers, one supported body, docs, static assertions, auth and variables.
-A header name prefixed with `~` disables it. Unsupported blocks and duplicate
-header names cause an error.
+A header name prefixed with `~` disables that row. Unsupported blocks and
+duplicate names in a request's own HTTP headers cause an error. See
+[Header rules](#header-rules) for inherited rows and automatic defaults.
 The adapter checks for external changes
 before replacing the file. Reopen the file to pick up external edits.
 URL and header fields allow 1,024 Unicode characters each. A text body allows
@@ -512,7 +568,7 @@ timeline header reader. The data comes from Bruno's
 [100-header request fixture](https://github.com/usebruno/bruno/blob/67a5b488e918d35f7d44c8660b4c15dd63bf6510/e2e/tests/request/body-scroll/fixtures/collection/headers-many.bru).
 
 Run `node client/fetch.mjs` from the repository root before bundling. This
-downloads the 44 files listed in the script to `client/upstream/` and checks
+downloads the files listed in the script to `client/upstream/` and checks
 each SHA-256 digest, including on subsequent offline builds. The source files
 stay unmodified. The bundler reads the fixture as text, compiles upstream
 `.js` as JSX and resolves `@tabler/icons` to native text chevrons in

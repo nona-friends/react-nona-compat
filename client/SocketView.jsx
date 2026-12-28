@@ -1,4 +1,6 @@
 import AuthFields, { authName, authHint } from './AuthFields.jsx'
+import { HeaderRules } from './HeaderRules.jsx'
+import { withInheritedHeaders } from './inherited-headers.js'
 import { withInheritedAuth } from './collection.js'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { connectSocket } from './socket.js'
@@ -53,6 +55,7 @@ export default function SocketView({ request, path, note, edit, save, onText, en
   const active = useRef(null)
   const [view, setView] = useState(initial)
   const [serial, setSerial] = useState(0)
+  const [rules, setRules] = useState(false)
   const [panel, setPanel] = useState('Headers')
   const [row, setRow] = useState(0)
   const [error, setError] = useState('')
@@ -90,7 +93,7 @@ export default function SocketView({ request, path, note, edit, save, onText, en
     const job = {}
     active.current = job
     try {
-      job.client = connectSocket(withInheritedAuth(request, entry), { environment, variables: entry?.variables, timeout, trace, socketCa,
+      job.client = connectSocket(withInheritedHeaders(withInheritedAuth(request, entry), entry), { environment, variables: entry?.variables, timeout, trace, socketCa,
         update(change) {
           if (active.current !== job) return
           if (change.state === 'closed') active.current = null
@@ -120,10 +123,12 @@ export default function SocketView({ request, path, note, edit, save, onText, en
     else next[name] = Number(text)
     edit({ settings: next })
   }
+  if (rules) return <HeaderRules request={request} entry={entry} edit={edit} close={() => setRules(false)} trace={trace} />
   return <column>
     <row>
       <text heading width={238}>Bruno   /   WebSocket</text>
       <text>{note}</text>
+      {!!entry?.inheritedHeaders?.length && <button width={122} disabled={busy} onClick={() => setRules(true)}>Inherited</button>}
       {collections && <button width={126} disabled={busy} onClick={collections}>Collections</button>}
       {leave && <button width={112} disabled={busy} onClick={leave}>HTTP</button>}
       {path && <button width={105} onClick={save}>Save</button>}

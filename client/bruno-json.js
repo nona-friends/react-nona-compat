@@ -6,6 +6,7 @@ import { checkEditorText, validateRequest } from './bru.js'
 import { scopeCredentials } from './scope-auth.js'
 import { parseAssertions } from './assertions.js'
 import { isRowBody } from './bodies.js'
+import { validateOmitHeaders, validateScopeHeaders } from './inherited-headers.js'
 
 function fail(message, code = 'BRU_UNSUPPORTED') {
   const error = new Error(message)
@@ -132,6 +133,12 @@ function writeAuth(source, scope) {
   return { auth: { mode: type, [type]: fields } }
 }
 
+// Bruno stores raw declarations on each root.request, including disabled rows.
+// Never merge them into descendants or resolve template values when transferring.
+function scopedHeaders(rows) {
+  return validateScopeHeaders(list(rows).map(row => pair(row)))
+}
+
 function readRoot(target, root, scope) {
   object(root, ['meta', 'docs', 'request'])
   const meta = object(root.meta ?? {}, ['name', 'seq', 'tags'])
@@ -148,13 +155,14 @@ function readRoot(target, root, scope) {
     }
   } else if (meta.seq != null || !empty(meta.tags)) fail('Collection tags or order are unsupported.')
   const data = object(root.request ?? {}, ['headers', 'auth', 'script', 'tests', 'vars'])
-  if (!empty(data.headers)) fail('Inherited headers are unsupported.')
+  const headers = scopedHeaders(data.headers ?? [])
+  if (headers.length) target.headers = headers
   if (root.docs != null && text(root.docs)) target.docs = root.docs
   readAuth(target, data.auth, scope)
   readCode(target, data, scope)
 }
 function writeRoot(source, scope) {
-  const root = { docs: text(source.docs ?? ''), request: { headers: [], ...writeAuth(source, scope),
+  const root = { docs: text(source.docs ?? ''), request: { headers: scopedHeaders(source.headers), ...writeAuth(source, scope),
     ...writeCode(source, scope) } }
   if (scope === 'folder') {
     root.meta = { name: label(source.name), tags: list(source.tags).map(label) }
@@ -245,13 +253,17 @@ function readRequest(item) {
     if (assertions.some(a => /^~|:/.test(a.name))) invalid()
     request.assertions = parseAssertions(assertions.map(a => '  ' + (a.enabled ? '' : '~') + a.name + ': ' + line(a.value)))
   }
+  // settings is a sibling of request in Bruno JSON v1. These are exclusions
+  // for automatic transport headers, independent of explicit request headers.
+  const omit = item.settings?.omitHeaders
+  if (omit != null && validateOmitHeaders(omit).length) request.omitHeaders = [...omit]
   if (validateRequest(request, true).bodyType !== mode) invalid()
   return request
 }
 
 function writeRequest(request) {
   object(request, ['name', 'path', '_source', 'method', 'url', 'headers', 'body', 'bodyType',
-    'bodyRows', 'graphqlVariables', 'auth', 'inherit', 'query', 'scripts', 'variables', 'docs', 'assertions'])
+    'bodyRows', 'graphqlVariables', 'auth', 'inherit', 'query', 'scripts', 'variables', 'docs', 'assertions', 'omitHeaders'])
   const { method, url, headers, body, bodyType, graphqlVariables } = validateRequest(request, true)
   const payload = { mode: bodyType, formUrlEncoded: [], multipartForm: [], file: [] }
   if (bodyType === 'graphql') payload.graphql = { query: body, variables: graphqlVariables ?? '' }
@@ -276,12 +288,13 @@ function readItems(items, depth = 0) {
     if (!empty(item.examples) || !empty(item.description)) fail('Bruno examples or descriptions are unsupported.')
     const result = { name: label(item.name), tags: list(item.tags ?? []).map(label) }
     if (item.seq != null) result.seq = sequence(item.seq)
-    const settings = object(item.settings ?? {}, ['encodeUrl', 'timeout'])
+    const settings = object(item.settings ?? {}, ['encodeUrl', 'timeout', 'omitHeaders'])
     if ((settings.encodeUrl ?? true) !== true || ![0, '0'].includes(settings.timeout ?? 0)) {
       fail('Custom request settings are unsupported.')
     }
     if (item.type === 'folder') {
       if (item.request != null) invalid()
+      if (list(settings.omitHeaders ?? []).length) fail('Header exclusions require a request.')
       readRoot(result, item.root ?? {}, 'folder')
       result.items = readItems(item.items, depth + 1)
     } else {
@@ -299,7 +312,7 @@ function writeItems(items, depth = 0) {
   return list(items).map(item => {
     const name = label(item?.name)
     if (item.items !== undefined) {
-      object(item, ['name', 'items', 'tags', 'seq', 'scripts', 'docs', 'variables', 'inherit', 'auth'])
+      object(item, ['name', 'items', 'tags', 'seq', 'scripts', 'docs', 'variables', 'inherit', 'auth', 'headers'])
       const folder = { name, type: 'folder', root: writeRoot(item, 'folder'), items: writeItems(item.items, depth + 1) }
       if (item.seq != null) folder.seq = sequence(item.seq)
       return folder
@@ -307,7 +320,9 @@ function writeItems(items, depth = 0) {
     object(item, ['name', 'tags', 'seq', 'request'])
     if (!item.request || (item.request.name != null && item.request.name !== name)) invalid()
     const request = writeRequest(item.request)
+    const omit = validateOmitHeaders(list(item.request.omitHeaders))
     return { name, type: request.body.mode === 'graphql' ? 'graphql' : 'http',
+      ...(omit.length ? { settings: { omitHeaders: [...omit] } } : {}),
       tags: list(item.tags).map(label), seq: sequence(item.seq ?? next++), request }
   })
 }
@@ -346,7 +361,7 @@ export function importBruno(data) {
 }
 
 export function exportBruno(tree) {
-  object(tree, ['name', 'items', 'tags', 'scripts', 'docs', 'variables', 'scriptFlow', 'environments', 'auth'])
+  object(tree, ['name', 'items', 'tags', 'scripts', 'docs', 'variables', 'scriptFlow', 'environments', 'auth', 'headers'])
   if (!Array.isArray(tree.items)) invalid()
   if (!empty(tree.tags)) fail('Collection tags are unsupported.')
   const name = label(tree.name)

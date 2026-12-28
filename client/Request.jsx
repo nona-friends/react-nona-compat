@@ -5,6 +5,8 @@ import Scripts from './Scripts.jsx'
 import Transfer from './Transfer.jsx'
 import AuthFields, { authName, authHint, nextAuth } from './AuthFields.jsx'
 import { revision, withInheritedAuth } from './collection.js'
+import { withInheritedHeaders } from './inherited-headers.js'
+import { HeaderRules } from './HeaderRules.jsx'
 import { appendHistory, clearHistory, listHistory, loadHistory } from './history.js'
 import Schema from './Schema.jsx'
 import { isRowBody } from './bodies.js'
@@ -179,6 +181,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
   const [scripts, setScripts] = useState(false)
   const [enabled, setEnabled] = useState(false)
   const [authPanel, setAuthPanel] = useState(!entry && !!document.request?.inherit)
+  const [rules, setRules] = useState(false)
   const [builder, setBuilder] = useState(false)
   const [vars, setVars] = useState(false)
   const [bodyPanel, setBodyPanel] = useState('')
@@ -314,7 +317,8 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
     chooseFile={chooseFile || workspace?.chooseFile} close={() => setBodyPanel('')} />
   if (scripts) return <Scripts request={request} entry={entry} onText={onText} edit={edit}
     enabled={enabled} toggle={() => setEnabled(!enabled)} back={() => setScripts(false)} />
-  if (builder) return <Schema key={environment?.path || ''} request={withInheritedAuth(request, entry)} environment={environment} variables={entry?.variables}
+  if (rules) return <HeaderRules request={request} entry={entry} edit={edit} close={() => setRules(false)} trace={trace} />
+  if (builder) return <Schema key={environment?.path || ''} request={withInheritedHeaders(withInheritedAuth(request, entry), entry)} environment={environment} variables={entry?.variables}
     timeout={timeout} trace={trace} close={() => setBuilder(false)}
     apply={patch => { edit(patch); setVars(false); setBuilder(false) }} />
   return (
@@ -326,6 +330,7 @@ export default function Request({ path = '', timeout = 15000, trace = false, ent
         {!path && <button width={128} disabled={busy} onClick={() => switchMode('ws')}>WebSocket</button>}
         {!!historyPath && !entry && <button width={96} disabled={busy} onClick={() => setBrowsing(true)}>History</button>}
         {workspace && <button width={132} disabled={busy} onClick={() => setTransfer(true)}>Collections</button>}
+        <button width={130} disabled={busy} onClick={() => setRules(true)}>Header rules</button>
         <button width={110} disabled={busy} onClick={() => setScripts(true)}>Scripts</button>
         {path && <button width={104} onClick={save}>Save</button>}
       </row>

@@ -112,6 +112,33 @@ assert.deepEqual(exportPostman({ ...tree, items: tree.items.map((item, i) => ({ 
   .item.map(i => i.name), ['URL only', 'Legacy', 'Reports'])
 
 const first = data => data.item[0].item[0]
+// Match Bruno's converter: omitHeaders is per item in both Postman versions.
+// Keep explicit request headers independent from suppressed system defaults.
+const suppressed = structuredClone(raw)
+first(suppressed).protocolProfileBehavior = {
+  disabledSystemHeaders: { 'user-agent': true, accept: true, 'content-type': false }
+}
+const suppressedTree = roundTrip(suppressed)
+const suppressedReq = suppressedTree.items[0].items[0].request
+assert.deepEqual(suppressedReq.omitHeaders, ['user-agent', 'accept'])
+assert.deepEqual(suppressedReq.headers, page.request.headers)
+assert.equal(suppressedTree.items[0].items[1].request.omitHeaders, undefined)
+suppressedReq.omitHeaders = ['User-Agent', 'Accept']
+const suppressedItem = first(exportPostman(suppressedTree))
+assert.deepEqual(suppressedItem.protocolProfileBehavior, { disabledSystemHeaders: { 'user-agent': true, accept: true } })
+assert.equal(suppressedItem.request.protocolProfileBehavior, undefined)
+assert.deepEqual(suppressedReq.omitHeaders, ['User-Agent', 'Accept'])
+const declared = [{ name: 'X-Team', value: 'do-not-print', enabled: false }]
+for (const scoped of [
+  { ...tree, headers: declared },
+  { ...tree, items: [{ name: 'Empty', headers: declared, items: [] }] },
+  { ...tree, items: [{ ...tree.items[0], headers: [{ ...declared[0], enabled: true }] }] }
+]) {
+  assert.throws(() => exportPostman(scoped), e => e.code === 'BRU_UNSUPPORTED' &&
+    e.message.includes('Bruno JSON') && !e.message.includes('do-not-print'))
+}
+assert.deepEqual(exportPostman({ ...tree, headers: [] }), exported)
+
 const scoped = structuredClone(raw)
 scoped.auth = { type: 'apikey', apikey: [
   { key: 'key', value: 'session', type: 'string' }, { key: 'value', value: '{{key}}', type: 'string' },
@@ -142,6 +169,13 @@ for (const mutate of [
   data => { data.info.schema = 'v3' },
   data => { data.event = [{ listen: 'test', script: { exec: ['never()'] } }] },
   data => { data.item[0].event = [{}] },
+  data => { data.protocolProfileBehavior = { disabledSystemHeaders: { accept: true } } },
+  data => { data.item[0].protocolProfileBehavior = { disabledSystemHeaders: { accept: true } } },
+  data => { first(data).protocolProfileBehavior = { followRedirects: false } },
+  data => { first(data).protocolProfileBehavior = { disabledSystemHeaders: ['accept'] } },
+  data => { first(data).protocolProfileBehavior = { disabledSystemHeaders: { accept: 'true' } } },
+  data => { first(data).protocolProfileBehavior = { disabledSystemHeaders: { accept: true, Accept: true } } },
+  data => { first(data).protocolProfileBehavior = { disabledSystemHeaders: { 'Bad Name': true } } },
   data => { first(data).event = [{}] },
   data => { first(data).response = [{ body: 'not preserved' }] },
   data => { first(data).request.auth = { type: 'noauth', bearer: [{ key: 'token', value: 'hidden' }] } },
@@ -170,7 +204,7 @@ for (const mutate of [
 }
 for (const patch of [
   { scripts: { tests: 'test()' } }, { assertions: [{ name: 'res.status' }] },
-  { variables: [{ name: 'id' }] }, { auth: { type: 'aws' } },
+  { variables: [{ name: 'id' }] }, { auth: { type: 'aws' } }, { omitHeaders: ['bad name'] },
   { query: [{ name: 'active', value: '1', enabled: true }] }
 ]) {
   const item = { name: page.name, request: { ...page.request, ...patch } }

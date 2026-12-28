@@ -1,6 +1,7 @@
 import { checkEditorText, encodeBru, readBruSource, replaceBruSource } from './bru.js'
 import { revision, scan, scopePolicy, scopeVariable } from './collection.js'
 import { scopeAuth, scopeCredentials } from './scope-auth.js'
+import { readScopeHeaders } from './inherited-headers.js'
 
 const fs = process.getBuiltinModule('node:fs')
 const path = process.getBuiltinModule('node:path')
@@ -118,7 +119,8 @@ function parse(source, scope) {
   const inherit = !!local.inherit || (scope === 'folder' && !blocks.has('auth'))
   const rows = (blocks.get(vars) || []).map(scopeVariable)
   if (rows.includes(null)) fail('Unsupported variable syntax in this scope.', 'BRU_UNSUPPORTED')
-  return { lines, spans, bom, eol, draft: { auth, inherit, variables: variables(rows) } }
+  return { lines, spans, bom, eol, draft: { auth, inherit, variables: variables(rows),
+    headers: readScopeHeaders(blocks) } }
 }
 
 export function loadScope(entry, index) {
@@ -143,27 +145,43 @@ function canonical(draft, scope) {
   const rows = variables(draft.variables)
   return {
     auth: encodeBru(inherit ? { inherit } : { auth: auth ?? { type: 'none' } }, 1, true),
+    headers: encodeBru({ headers: draft.headers }, 1, true),
     vars: encodeBru({ variables: rows }, 1, true)
   }
 }
 
 // Reuse the source row's whitespace, preserving the file's key order for
-// credential dictionaries. A variable list follows the editor's row order.
+// credential dictionaries. Variable and header lists follow the editor's order.
+function indexRows(lines) {
+  // Repeated headers are distinct on disk, even when only the final enabled
+  // value is effective. Keep their casing, quoted keys and spacing separate.
+  const rows = new Map()
+  const counts = new Map()
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const key = line.slice(0, line.indexOf(':')).trim().replace(/^~/, '').replace(/^"(.*)"$/, '$1')
+    const occurrence = counts.get(key) || 0
+    counts.set(key, occurrence + 1)
+    rows.set(key + ':' + occurrence, line)
+  }
+  return rows
+}
+
 function patchRows(original, desired, dictionary) {
-  const key = line => line.slice(0, line.indexOf(':')).trim().replace(/^~/, '')
-  const previous = new Map(original.filter(line => line.trim()).map(line => [key(line), line]))
-  const next = new Map(desired.map(line => [key(line), line]))
+  const previous = indexRows(original)
+  const next = indexRows(desired)
   const order = dictionary && previous.size ? Array.from(previous.keys()) : Array.from(next.keys())
   function write(name) {
     const line = next.get(name)
     const old = previous.get(name)
     if (!old) return line
-    const match = /^([ \t]*)[^: \t]+([ \t]*:[ \t]*)(.*?)([ \t]*)$/.exec(old)
+    const match = /^([ \t]*)[^:]+?([ \t]*:[ \t]*)(.*?)([ \t]*)$/.exec(old)
     if (!match) fail('Unsupported field formatting.')
     const at = line.indexOf(':')
     const value = line.slice(at + 1).trim()
-    const label = line.slice(0, at).trim()
-    if (old.slice(0, old.indexOf(':')).trim() === label && match[3] === value) return old
+    const key = old.slice(0, old.indexOf(':')).trim()
+    const label = (line.trimStart().startsWith('~') ? '~' : '') + key.replace(/^~/, '')
+    if (key === label && match[3] === value) return old
     return match[1] + label + match[2] + value + match[4]
   }
   const result = []
@@ -186,6 +204,7 @@ function render(target, source, draft) {
   }
   const { lines, spans, bom, eol, draft: before } = parse(source, scope)
   if (before.auth && !Object.hasOwn(draft, 'auth')) fail('Clear local credentials explicitly.')
+  if (before.headers.length && draft.headers === undefined) fail('Clear local headers explicitly.')
   const original = canonical(before, scope)
   const requested = canonical(draft, scope)
   const changes = []
@@ -197,7 +216,7 @@ function render(target, source, draft) {
       return
     }
     const { start, end } = span
-    const body = old !== fresh ? rows : patchRows(lines.slice(start + 1, end), rows, old !== vars)
+    const body = old !== fresh ? rows : patchRows(lines.slice(start + 1, end), rows, old !== vars && old !== 'headers')
     const block = fresh ? [lines[start].replace(old, fresh), ...body, '}'] : []
     changes.push({ start, end, block })
   }
@@ -209,6 +228,9 @@ function render(target, source, draft) {
     if (previous || next) edit(previous, next, blocks.get(next))
   }
   if (original.vars !== requested.vars) edit(vars, vars, scan(requested.vars).blocks.get(vars) || [])
+  if (original.headers !== requested.headers) {
+    edit('headers', 'headers', scan(requested.headers).blocks.get('headers') || [])
+  }
   let output = lines
   for (const { start, end, block } of changes.sort((a, b) => b.start - a.start)) {
     output = output.slice(0, start).concat(block, output.slice(end + 1))
@@ -221,7 +243,9 @@ function render(target, source, draft) {
   }
   const next = bom + text
   const actual = canonical(parse(next, scope).draft, scope)
-  if (actual.auth !== requested.auth || actual.vars !== requested.vars) fail('Cannot represent these settings in BRU.')
+  if (actual.auth !== requested.auth || actual.vars !== requested.vars || actual.headers !== requested.headers) {
+    fail('Cannot represent these settings in BRU.')
+  }
   return next
 }
 

@@ -66,6 +66,23 @@ function inspect(tree) {
   return info
 }
 
+// Discovery orders children by sequence and name, and display names may be
+// duplicated. Compare complete scopes, not a flat count or a name lookup.
+// Keep this comparison private: headers may contain literal credentials.
+function sameHeaderScopes(before, after) {
+  const ids = new Map()
+  function identify(node) {
+    const request = node.request
+    const rows = (request || node).headers ?? []
+    const children = request ? null : node.items.map(identify).sort((a, b) => a - b)
+    const key = JSON.stringify([node.name, children, request?.method, request?.url,
+      rows.map(({ name, value, enabled }) => [name, value, enabled]), request?.omitHeaders ?? []])
+    if (!ids.has(key)) ids.set(key, ids.size)
+    return ids.get(key)
+  }
+  return identify(before) === identify(after)
+}
+
 // The label lives in meta.name. A generated, unique filename stays inside
 // the target directory, even for duplicates or names such as "GET /items".
 function component(name) {
@@ -150,8 +167,10 @@ export function planImport(source) {
             snapshot.requests.length !== info.requests || snapshot.environments.length !== info.environments) {
           throw fileProblem('Could not reopen all imported requests.')
         }
-        const verified = inspect(collectionTree(root))
-        if (JSON.stringify(verified) !== JSON.stringify(info)) throw fileProblem('Collection verification failed.')
+        const reopened = collectionTree(root)
+        if (JSON.stringify(inspect(reopened)) !== JSON.stringify(info) || !sameHeaderScopes(tree, reopened)) {
+          throw fileProblem('Collection verification failed.')
+        }
         return root
       } catch (error) {
         // Only undo paths that this import created. Never remove entire trees.

@@ -50,7 +50,7 @@ auth_select() {
   auth_expect 674 86 "$selected_url"
 }
 auth_edit() {
-  auth_tap "$1" 178
+  auth_tap "$1" "${3:-178}"
   printf '%s' "$2" | xclip -selection clipboard -in
   xdotool key --clearmodifiers ctrl+a ctrl+v
   sleep .2
@@ -72,6 +72,10 @@ auth_script() {
   capture "auth-$2-check"
 }
 
+if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == headers ]]; then
+  source ci/headers.sh
+  if [[ ${SCENARIO:-all} == headers ]]; then return; fi
+fi
 if [[ ${SCENARIO:-all} == all || ${SCENARIO:-all} == scopes ]]; then
   source ci/scopes.sh
   if [[ ${SCENARIO:-all} == scopes ]]; then return; fi

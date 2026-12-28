@@ -10,19 +10,36 @@ function parseBody(text, json) {
 
 function requestApi(request) {
   const headers = Object.assign(Object.create(null), request.headers)
+  const deleted = new Set()
+  const find = key => Object.keys(headers).find(name => name.toLowerCase() === key.toLowerCase())
+  function remove(key) {
+    const old = find(key)
+    if (old !== undefined) delete headers[old]
+    deleted.add(key.toLowerCase())
+  }
   const req = {
     url: request.url, method: request.method, headers,
     getUrl: () => req.url, getMethod: () => req.method,
     getAuthMode() {
-      if (headers.Authorization?.startsWith('Bearer')) return 'bearer'
-      if (headers.Authorization?.startsWith('Basic')) return 'basic'
-      if (request.headerKey && headers[request.headerKey] === undefined) return 'none'
+      const value = req.getHeader('Authorization')
+      if (/^Bearer\s/i.test(value)) return 'bearer'
+      if (/^Basic\s/i.test(value)) return 'basic'
+      if (request.headerKey && req.getHeader(request.headerKey) === undefined) return 'none'
+      if (['basic', 'bearer'].includes(request.authMode) &&
+          (deleted.has('authorization') || value !== undefined)) return 'none'
       return request.authMode || 'none'
     },
-    getHeader: key => headers[key],
+    getHeader: key => headers[find(key) ?? key],
     getHeaders: () => ({ ...headers }),
-    setHeader(key, value) { headers[key] = String(value) },
-    deleteHeader(key) { delete headers[key] },
+    setHeader(key, value) {
+      deleted.delete(key.toLowerCase())
+      headers[find(key) ?? key] = String(value)
+    },
+    deleteHeader: remove,
+    deleteHeaders(keys) {
+      if (!Array.isArray(keys)) throw Error()
+      for (const key of keys) remove(key)
+    },
     setUrl(url) { req.url = url },
     setMethod(method) { req.method = method },
     getBody(options) {
@@ -39,7 +56,7 @@ function requestApi(request) {
     get body() { return req.getBody() },
     set body(value) { req.setBody(value) }
   }
-  return req
+  return { req, deleted }
 }
 
 function responseApi(result) {
@@ -85,7 +102,7 @@ function variables({ runtime, environment, collection, locals, masked = [] }) {
 
 export async function run(input) {
   const { bru, vars } = variables(input)
-  const req = requestApi(input.request)
+  const { req, deleted } = requestApi(input.request)
   const res = responseApi(input.response)
   const checks = []
   const pending = []
@@ -114,7 +131,7 @@ export async function run(input) {
   }
   return JSON.stringify({
     runtime: Array.from(vars), checks, failed, request: {
-      ...input.request, headers: Object.entries(req.headers), method: req.method, url: req.url
+      ...input.request, headers: Object.entries(req.headers), deleted: [...deleted], method: req.method, url: req.url
     }
   })
 }

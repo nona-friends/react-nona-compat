@@ -16,13 +16,22 @@ Run a selection by tag and inspect failed assertions. The
 OpenCollection YAML, the remaining script APIs, OAuth and other protocols.
 
 Use [Scopes](client/README.md#scopes) to edit collection and folder
-credentials and variables. The [GTK scenario](ci/scopes.sh) changes a
+credentials, variables and headers. The [GTK scenario](ci/scopes.sh) changes a
 collection API key through a variable, creates a folder override and checks
 the headers received by a local server. If a request changes on disk while
 you edit its settings, [resolve the conflict](client/README.md#reload-and-recover-drafts)
 without discarding unrelated drafts.
 
 ![Editing a folder's authentication and variables in Scopes](docs/scopes.png)
+
+Open [Header rules](client/README.md#header-rules) to see which file
+supplies each inherited header. In HTTP and GraphQL requests, you can
+omit automatic headers while keeping explicit values. For example, a
+folder's `Accept` still reaches the server after you omit the default.
+The [GTK scenario](ci/headers.sh) uses Bruno's nested collection and
+pre-request scripts with a [local HTTP service](ci/headers.py).
+
+![Inherited header source and HTTP defaults in Header rules](docs/header-rules.png)
 
 Choose [gRPC](client/README.md#grpc) to discover services through server
 reflection or a local protobuf schema. Edit metadata, send JSON messages,

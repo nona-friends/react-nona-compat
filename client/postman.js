@@ -4,6 +4,7 @@
 import { checkEditorText, validateAuth, validateRequest } from './bru.js'
 import { isRowBody } from './bodies.js'
 import { scopeCredentials } from './scope-auth.js'
+import { validateOmitHeaders } from './inherited-headers.js'
 
 const schema = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
 const supported = /^https:\/\/schema\.(?:get)?postman\.com\/json\/collection\/v2\.[01]\.0\/collection\.json$/
@@ -117,6 +118,37 @@ function headers(value) {
     if (colon < 1) reject('Invalid Postman header.')
     return { name: row.slice(0, colon).trim(), value: row.slice(colon + 1).trim(), enabled: true }
   })
+}
+
+// Pinned bruno-converters maps automatic header exclusions at item level.
+// Explicit collection/folder headers have no equivalent in a Postman group.
+function readExclusions(item) {
+  const disabled = item.protocolProfileBehavior?.disabledSystemHeaders
+  if (disabled == null) return {}
+  if (typeof disabled !== 'object' || Array.isArray(disabled)) reject()
+  const names = validateOmitHeaders(Object.keys(disabled))
+  if (names.some(name => name.toLowerCase() === '__proto__' || typeof disabled[name] !== 'boolean')) reject()
+  const omitHeaders = names.filter(name => disabled[name])
+  return omitHeaders.length ? { omitHeaders } : {}
+}
+
+function writeExclusions(request) {
+  if (request.omitHeaders === undefined) return {}
+  const names = validateOmitHeaders(request.omitHeaders)
+  if (!names.length) return {}
+  const disabledSystemHeaders = {}
+  for (const name of names) {
+    const key = name.toLowerCase()
+    if (key === '__proto__') reject()
+    disabledSystemHeaders[key] = true
+  }
+  return { protocolProfileBehavior: { disabledSystemHeaders } }
+}
+
+function checkScopeHeaders(node) {
+  if (node.headers !== undefined && list(node.headers).length) {
+    reject('Postman cannot preserve collection or folder headers. Use Bruno JSON.')
+  }
 }
 
 function checkedAuth(auth) {
@@ -335,7 +367,7 @@ function exportRequest(source, parent) {
   if (source?.scripts || source?.assertions?.length || source?.variables?.length) {
     reject('Postman export cannot preserve request scripts, tests, assertions or variables.')
   }
-  fields(source, ['name', 'path', '_source', 'method', 'url', 'headers', 'query', 'auth', 'inherit',
+  fields(source, ['name', 'path', '_source', 'method', 'url', 'headers', 'omitHeaders', 'query', 'auth', 'inherit',
     'body', 'bodyType', 'bodyRows', 'graphqlVariables', 'docs', 'assertions', 'variables'])
   const req = checked(source, parent)
   const item = { method: req.method.toUpperCase(), url: exportUrl(req), ...docs(req),
@@ -379,14 +411,15 @@ export function exportPostman(tree, { inRunnerOrder = false } = {}) {
       if (!Number.isSafeInteger(seq) || seq < 1) reject('Invalid Bruno sequence.')
       const name = label(item?.name)
       if (item.items !== undefined) {
-        fields(item, [...common, 'items', 'docs', 'variables', 'auth', 'inherit'])
+        fields(item, [...common, 'items', 'docs', 'variables', 'auth', 'inherit', 'headers'])
+        checkScopeHeaders(item)
         return { seq, value: { name, ...docs(item), ...exportAuth(item, 'folder'),
           item: items(item.items, effective(item, parent), depth + 1) } }
       }
       fields(item, [...common, 'request'])
       const request = exportRequest(item.request, parent)
       if (request.method === 'OPTIONS' && request.body) reject('Postman would prune this OPTIONS body.')
-      return { seq, value: { name, request } }
+      return { seq, value: { name, request, ...writeExclusions(item.request) } }
     })
     // Native discovery orders folders and requests independently. Its
     // effective run order takes precedence over their overlapping seq values.
@@ -396,17 +429,18 @@ export function exportPostman(tree, { inRunnerOrder = false } = {}) {
   if (tree?.scripts || tree?.tags?.length || (tree?.scriptFlow && tree.scriptFlow !== 'sandwich')) {
     reject('Postman export cannot preserve collection scripts, custom flow or tags.')
   }
-  fields(tree, ['name', 'docs', 'variables', 'items', 'tags', 'environments', 'scriptFlow', 'auth'])
+  fields(tree, ['name', 'docs', 'variables', 'items', 'tags', 'environments', 'scriptFlow', 'auth', 'headers'])
+  checkScopeHeaders(tree)
   if (list(tree.environments ?? []).length) reject('Postman collections cannot include environments.')
   return { info: { name: label(tree.name), schema, ...docs(tree) }, ...exportAuth(tree, 'collection'),
     variable: variables(tree.variables ?? [], false), item: items(tree.items, effective(tree), 0) }
 }
 
-function common(node, allowed) {
+function common(node, allowed, behavior = []) {
   if (list(node?.event ?? []).length) reject('Postman scripts and tests cannot be translated safely.')
   if (list(node?.response ?? []).length) reject('Postman response examples are unsupported.')
   fields(node, [...allowed, 'event', 'protocolProfileBehavior'])
-  fields(node.protocolProfileBehavior ?? {}, [])
+  fields(node.protocolProfileBehavior ?? {}, behavior)
 }
 
 export function importPostman(input) {
@@ -429,7 +463,7 @@ export function importPostman(input) {
         return { name, ...description(item.description), ...local,
           items: items(item.item, effective(local, parent), depth + 1) }
       }
-      common(item, ['name', 'id', 'request', 'response', 'variable', 'description'])
+      common(item, ['name', 'id', 'request', 'response', 'variable', 'description'], ['disabledSystemHeaders'])
       if (list(item.variable ?? []).length) reject('Request variables are unsupported.')
       const src = typeof item.request === 'string' ? { url: item.request } : item.request
       fields(src, ['url', 'method', 'header', 'description', 'auth', 'body'])
@@ -437,7 +471,7 @@ export function importPostman(input) {
       const method = text(src.method ?? 'GET').toUpperCase()
       const rows = headers(src.header)
       const request = checked({ name, method, ...urlOf(src.url), headers: rows, ...bodyOf(src.body, rows),
-        ...authorization(src.auth, 'request'), ...description(src.description || item.description) }, parent)
+        ...readExclusions(item), ...authorization(src.auth, 'request'), ...description(src.description || item.description) }, parent)
       return { name, request }
     })
   }

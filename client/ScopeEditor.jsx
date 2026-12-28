@@ -3,6 +3,7 @@ import AuthFields, { authHint, authName, nextAuth } from './AuthFields.jsx'
 import { checkEditorText } from './bru.js'
 import { scopeTargets, loadScope, saveScope } from './scope-editor.js'
 import { fileError } from './Request.jsx'
+import { ScopeHeaderRows } from './HeaderRules.jsx'
 
 function load(entry, index) {
   try {
@@ -140,6 +141,7 @@ export default function ScopeEditor({ entry, initialIndex, close, onReload, onSa
         </button>
         <text hint>Saving, reloading or leaving clears script runtime variables and reloads the collection.</text>
       </row>
+      <ScopeHeaderRows key={position} headers={draft.headers} change={change} onText={onText} />
     </column>}
   </column>
 }

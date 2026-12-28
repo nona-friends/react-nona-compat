@@ -58,7 +58,9 @@ try {
   assert.equal(calls[0].url, 'https://example.org/graphql')
   assert.equal(calls[0].signal, controller.signal)
   assert.equal(calls[0].redirect, 'manual')
-  assert.deepEqual(calls[0].headers, [['X-Region', 'east'], ['Content-Type', 'application/json']])
+  assert.deepEqual(calls[0].headers, [['X-Region', 'east'], ['Content-Type', 'application/json'],
+    ['User-Agent', 'bruno-runtime/2.0.0'], ['Accept', 'application/json, text/plain, */*'],
+    ['Accept-Encoding', 'identity'], ['Connection', 'keep-alive']])
   assert.deepEqual(JSON.parse(calls[0].body), {
     query: draft.body.replace('{{city}}', 'Казань \\"A\\"'),
     variables: { id: 42, city: 'Казань "A"', link: 'https://example.org/*a*/' }
@@ -77,7 +79,8 @@ try {
   const raw = await fetchResponse(explicit, controller.signal)
   assert.equal(raw.bodyUsed, false)
   await raw.text()
-  assert.deepEqual(calls[1].headers, [['Content-Type', 'application/graphql+json'], ['Authorization', 'Bearer fixture']])
+  assert.deepEqual(calls[1].headers, [['Content-Type', 'application/graphql+json'],
+    ['Authorization', 'Bearer fixture'], ...calls[0].headers.slice(2)])
   assert.deepEqual(JSON.parse(calls[1].body), { query, variables: {} })
 
   const withVars = saveRequest(path, { ...changed, graphqlVariables: '{"id":1}' }, options)

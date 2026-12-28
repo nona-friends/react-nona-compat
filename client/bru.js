@@ -154,6 +154,115 @@ function authRows(auth) {
   return ['auth:' + auth.type + ' {', ...authFields[auth.type].map(k => '  ' + k + ': ' + auth[k]), '}']
 }
 
+export function readHeaderRows(lines) {
+  const headers = []
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const pos = line.indexOf(':')
+    if (pos < 0) unsupported('Unsupported .bru header or comment.')
+    const key = line.slice(0, pos).trim()
+    const enabled = !key.startsWith('~')
+    const name = enabled ? key : key.slice(1)
+    // getKeyString in bruno-lang/v2/src/utils.js quotes template keys.
+    const quoted = /^"([^"\\]+)"$/.exec(name)
+    headers.push({ name: quoted ? quoted[1] : name, value: line.slice(pos + 1).trim(), enabled })
+  }
+  return headers
+}
+
+function headerRows(headers) {
+  return headers.map(row => {
+    const key = row.name.includes('{') ? '"' + row.name + '"' : row.name
+    return '  ' + (row.enabled ? '' : '~') + key + ': ' + row.value
+  })
+}
+
+function checkHeaders(headers, { template, socket, grpc, scope }) {
+  if (!Array.isArray(headers)) invalid('Expected header rows.')
+  const seen = new Set()
+  for (const row of headers) {
+    checkEditorText(row?.name)
+    checkEditorText(row?.value)
+    if (typeof row.enabled !== 'boolean' || row.name.startsWith('~') ||
+        !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(template ? row.name.replace(/\{\{[ \t]*[\w.-]+[ \t]*\}\}/g, 'var') : row.name)) {
+      invalid('Invalid header name or missing enabled flag.')
+    }
+    const key = row.name.toLowerCase()
+    if (key === '__proto__') unsupported('Header cannot round-trip through Bruno.')
+    if (grpc && !/^[\w.-]+$/.test(template ? row.name.replace(expression, 'var') : row.name)) {
+      invalid('Invalid gRPC metadata name.')
+    }
+    if (!scope && !grpc && seen.has(key) && !(socket && key === 'sec-websocket-protocol')) {
+      unsupported('Duplicate header names are unsupported.')
+    }
+    seen.add(key)
+    if (reservedHeaders.includes(key) || (key === 'accept-encoding' && row.value !== 'identity')) {
+      unsupported('This header is managed by the HTTP transport.')
+    }
+    if (row.value !== row.value.trim() || /[^\t\x20-\x7e\x80-\xff]/.test(row.value) ||
+        (!template && row.value.includes('{{')) || row.value.startsWith("'''")) {
+      unsupported('Use single-line header values without surrounding whitespace.')
+    }
+  }
+}
+
+export function validateScopeHeaders(headers) {
+  checkHeaders(headers, { template: true, scope: true })
+  for (const row of headers) {
+    if (Object.keys(row).some(key => !['name', 'value', 'enabled'].includes(key))) {
+      unsupported('Unsupported inherited header field.')
+    }
+  }
+  return headers
+}
+
+// settings.omitHeaders is the v2 list grammar (one token per line).
+// It selects runtime defaults, independently of disabled dictionary rows.
+export function validateOmitHeaders(names) {
+  if (!Array.isArray(names)) invalid('Expected a list of omitted header names.')
+  const seen = new Set()
+  for (const name of names) {
+    checkEditorText(name)
+    if (!/^[\w-]+$/.test(name) || seen.has(name.toLowerCase())) {
+      invalid('Use distinct names in omitHeaders.')
+    }
+    seen.add(name.toLowerCase())
+  }
+  return names
+}
+
+function readHttpSettings(block) {
+  const other = []
+  const rows = block.rows
+  for (let i = 0; i < rows.length; i++) {
+    if (!/^omitHeaders[ \t]*:[ \t]*\[$/.test(rows[i].trim())) {
+      other.push(rows[i])
+      continue
+    }
+    if (block.omit) invalid('Duplicate omitHeaders setting.')
+    const start = i
+    const names = []
+    while (++i < rows.length && rows[i].trim() !== ']') {
+      if (rows[i].trim()) names.push(rows[i].trim())
+    }
+    if (i === rows.length) invalid('Unclosed omitHeaders list.')
+    block.omit = { start, end: i, names: validateOmitHeaders(names) }
+  }
+  // Bruno's own graphql/mutation.bru includes these default settings.
+  const settings = fields(other, ['encodeUrl', 'timeout'])
+  if ((settings.encodeUrl ?? 'true') !== 'true' || (settings.timeout ?? '0') !== '0') {
+    unsupported('Custom request settings are unsupported.')
+  }
+  return block.omit?.names
+}
+
+function writeHttpSettings(block, names) {
+  const rows = block ? block.rows.slice() : []
+  const list = names.length ? ['  omitHeaders: [', ...names.map(name => '    ' + name), '  ]'] : []
+  const { start, end } = block?.omit || { start: rows.length, end: rows.length - 1 }
+  return [...rows.slice(0, start), ...list, ...rows.slice(end + 1)]
+}
+
 function check(request, template = false) {
   const { method, url, headers, body, bodyType, bodyRows, auth, graphqlVariables = '' } = request
   const socket = bodyType === 'ws'
@@ -177,29 +286,10 @@ function check(request, template = false) {
     try { parsed = new URL(url) } catch { invalid('Invalid request URL.') }
     if (parsed.username || parsed.password) unsupported('Credentials in URLs are unsupported.')
   }
-  if (!Array.isArray(headers)) invalid('Expected header rows.')
-  const seen = new Set()
-  for (const row of headers) {
-    checkEditorText(row?.name)
-    checkEditorText(row?.value)
-    if (typeof row.enabled !== 'boolean' || row.name.startsWith('~') ||
-        !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(template ? row.name.replace(expression, 'var') : row.name)) {
-      invalid('Invalid header name or missing enabled flag.')
-    }
-    const key = row.name.toLowerCase()
-    if (key === '__proto__') unsupported('Header cannot round-trip through Bruno.')
-    if (grpc && !/^[\w.-]+$/.test(template ? row.name.replace(expression, 'var') : row.name)) {
-      invalid('Invalid gRPC metadata name.')
-    }
-    if (!grpc && seen.has(key) && !(socket && key === 'sec-websocket-protocol')) unsupported('Duplicate header names are unsupported.')
-    seen.add(key)
-    if (reservedHeaders.includes(key) || (key === 'accept-encoding' && row.value !== 'identity')) {
-      unsupported('This header is managed by the HTTP transport.')
-    }
-    if (row.value !== row.value.trim() || /[^\t\x20-\x7e\x80-\xff]/.test(row.value) ||
-        (!template && row.value.includes('{{')) || row.value.startsWith("'''")) {
-      unsupported('Use single-line header values without surrounding whitespace.')
-    }
+  checkHeaders(headers, { template, socket, grpc })
+  if (request.omitHeaders !== undefined) {
+    if (socket || grpc) unsupported('Header omissions require HTTP or GraphQL.')
+    validateOmitHeaders(request.omitHeaders)
   }
   checkEditorText(body, true)
   if (body.includes('\r') || (!template && body.includes('{{'))) {
@@ -316,13 +406,7 @@ function parse(path, source, options) {
     invalid('The metadata, request, headers and message blocks must match the request type.')
   }
   if (grpc && blocks.settings) unsupported('gRPC request settings are unsupported.')
-  // Bruno's own graphql/mutation.bru includes these default settings.
-  if (blocks.settings && !socket) {
-    const settings = fields(blocks.settings.rows, ['encodeUrl', 'timeout'])
-    if ((settings.encodeUrl ?? 'true') !== 'true' || (settings.timeout ?? '0') !== '0') {
-      unsupported('Custom request settings are unsupported.')
-    }
-  }
+  const omitHeaders = blocks.settings && !socket ? readHttpSettings(blocks.settings) : undefined
   const http = fields(blocks.request.rows, grpc ? ['url', 'method', 'body', 'protoPath', 'auth', 'methodType']
     : ['url', 'body', 'auth'])
   if (messages && http.body !== undefined && http.body !== meta.type) invalid('Incorrect message body selector.')
@@ -336,15 +420,7 @@ function parse(path, source, options) {
     if (blocks.auth?.kind !== 'auth:' + authType) invalid('The auth setting must match its block.')
     auth = readAuthBlock(authType, blocks.auth.rows)
   } else if (blocks.auth) unsupported('Inactive auth blocks cannot be edited safely.')
-  const headers = []
-  for (const line of blocks.headers?.rows || []) {
-    if (!line.trim()) continue
-    const pos = line.indexOf(':')
-    if (pos < 0) unsupported('Unsupported .bru header or comment.')
-    const name = line.slice(0, pos).trim()
-    const enabled = !name.startsWith('~')
-    headers.push({ name: enabled ? name : name.slice(1), value: line.slice(pos + 1).trim(), enabled })
-  }
+  const headers = readHeaderRows(blocks.headers?.rows || [])
   const bodyType = messages ? meta.type : http.body ?? 'none'
   if ((meta.type === 'graphql') !== (bodyType === 'graphql') ||
       (blocks.graphqlVars && bodyType !== 'graphql')) invalid('GraphQL request and body types must match.')
@@ -355,6 +431,7 @@ function parse(path, source, options) {
   const body = isRowBody(bodyType) ? '' : bodyLines.map(line => line.slice(2)).join('\n')
   const request = { path, name: meta.name, method: blocks.request.kind.toUpperCase(),
     url: http.url, headers, body, bodyType, _source: source }
+  if (omitHeaders?.length) request.omitHeaders = omitHeaders
   if (socket) {
     request.messages = (blocks.messages || []).map(readWsMessage)
     if (blocks.settings) request.settings = readWsSettings(fields(blocks.settings.rows, ['timeout', 'keepAliveInterval']))
@@ -412,6 +489,9 @@ function render(document, edits) {
   if (request.bodyRows?.length && edits.bodyRows === undefined) {
     invalid('Clear form fields and files explicitly before changing the body type.')
   }
+  if (request.omitHeaders?.length && edits.omitHeaders === undefined) {
+    invalid('Clear header omissions explicitly before removing them.')
+  }
 
   // Replace only edited blocks. Keep spacing, metadata, docs and unchanged
   // payloads verbatim, even if the original lacks a final newline.
@@ -423,6 +503,13 @@ function render(document, edits) {
   }
   if (bodyType === 'ws') updateWebSocket(document, edits, updates, replace)
   if (bodyType === 'grpc') updateGrpc(document, edits, updates)
+  if (JSON.stringify(edits.omitHeaders || []) !== JSON.stringify(request.omitHeaders || [])) {
+    const settings = blocks.settings
+    const rows = writeHttpSettings(settings, edits.omitHeaders)
+    if (settings && rows.some(row => row.trim())) {
+      updates.push({ index: settings.start + 1, size: settings.rows.length, rows })
+    } else replace('settings', rows.length && edits.omitHeaders.length ? ['settings {', ...rows, '}'] : [])
+  }
   if (edits.scripts !== undefined) {
     const scripts = edits.scripts
     if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts) ||
@@ -482,7 +569,7 @@ function render(document, edits) {
   }
   if (JSON.stringify(headers) !== JSON.stringify(request.headers)) {
     replace('headers', headers.length === 0 ? [] : [bodyType === 'grpc' ? 'metadata {' : 'headers {',
-      ...headers.map(h => '  ' + (h.enabled ? '' : '~') + h.name + ': ' + h.value), '}'])
+      ...headerRows(headers), '}'])
   }
   updates.sort((a, b) => b.index - a.index || b.size - a.size)
   let result = lines
@@ -540,6 +627,9 @@ export function encodeBru(item, seq, root = false) {
   const data = req || item
   const blocks = []
   if (!root) blocks.push(metaRows(item, seq, req ? 'http' : null))
+  if (!req && item.headers !== undefined && validateScopeHeaders(item.headers).length) {
+    blocks.push(['headers {', ...headerRows(item.headers), '}'])
+  }
   if (!req && (item.inherit || item.auth)) {
     if (item.inherit && item.auth) invalid('Choose either inherited or local authentication.')
     const mode = item.inherit ? 'inherit' : item.auth.type

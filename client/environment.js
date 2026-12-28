@@ -272,6 +272,7 @@ export function resolveRequest(request, environment = null, variables = []) {
   const graphql = request.bodyType === 'graphql'
   const result = { method: request.method, url: expand(request.url), headers,
     body: expand(request.body, !graphql && isJSON, graphql), bodyType: request.bodyType }
+  if (request.omitHeaders !== undefined) result.omitHeaders = request.omitHeaders
   if (isRowBody(request.bodyType)) {
     if (!Array.isArray(request.bodyRows)) fail('Expected form fields or files.')
     // Only field names and text values expand. No environment, previous

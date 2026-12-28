@@ -28,6 +28,7 @@ const detailed = {
   version: '1', name: 'Sample', exportedUsing: 'Bruno', exportedAt: '2025-12-31T20:00:00Z',
   brunoConfig: { version: '1', name: 'Sample', scripts: { flow: 'sequential' } },
   root: { docs: 'Collection notes', request: {
+    headers: [{ ...row('X-Region', '{{country}}'), uid: 'discard' }, row('X-Disabled', 'unused', false)],
     vars: { req: [{ ...row('base', 'https://example.org'), local: false }] },
     script: { req: 'throw Error("must never run")' }
   } },
@@ -39,10 +40,12 @@ const detailed = {
   items: [{
     type: 'folder', name: 'Weather', root: {
       meta: { name: 'Weather', seq: 3, tags: ['smoke'] }, docs: 'Folder notes',
-      request: { auth: { mode: 'inherit' }, vars: { req: [row('country', 'FR', false)] }, script: { res: 'return 1' } }
+      request: { headers: [row('x-region', 'west'), row('X-Local', '{{city}}')],
+        auth: { mode: 'inherit' }, vars: { req: [row('country', 'FR', false)] }, script: { res: 'return 1' } }
     },
     items: [{
       name: 'Forecast', seq: 4, tags: ['graphql'], type: 'graphql',
+      settings: { encodeUrl: true, timeout: 0, omitHeaders: ['User-Agent', 'ACCEPT'] },
       request: {
         method: 'POST', url: '{{base}}/graphql?city={{city}}&city=Lyon&lang=fr%2Bde',
         params: [row('city', '{{city}}'), row('city', 'Lyon'), row('lang', 'fr%2Bde'), row('secret', '', false)]
@@ -57,6 +60,7 @@ const detailed = {
       }
     }, {
       name: 'Check', seq: 5, type: 'http',
+      settings: { omitHeaders: ['Accept-Encoding'] },
       request: { method: 'PUT', url: '{{base}}/check', headers: [], params: [],
         body: { mode: 'text', text: 'Hello\n\n}' },
         auth: { mode: 'basic', basic: { username: 'test', password: '{{token}}' } } }
@@ -70,6 +74,11 @@ assert.equal(tree.scriptFlow, 'sequential')
 assert.equal(tree.variables[0].scope, 'collection')
 assert.equal(folder.variables[0].scope, 'folder')
 assert.equal(forecast.variables[0].scope, 'request')
+assert.deepEqual(tree.headers, [row('X-Region', '{{country}}'), row('X-Disabled', 'unused', false)])
+assert.deepEqual(folder.headers, detailed.items[0].root.request.headers)
+assert.deepEqual(forecast.headers, detailed.items[0].items[0].request.headers)
+assert.deepEqual(forecast.omitHeaders, ['User-Agent', 'ACCEPT'])
+assert.deepEqual(folder.items[1].request.omitHeaders, ['Accept-Encoding'])
 assert.equal(folder.seq, 3)
 assert.deepEqual(folder.tags, ['smoke'])
 assert.equal(forecast.scripts.tests, detailed.items[0].items[0].request.tests)
@@ -84,6 +93,12 @@ assert.equal(wire.version, '1')
 assert.equal(wire.items[0].type, 'folder')
 assert.equal(wire.items[0].items[0].type, 'graphql')
 assert.equal(wire.items[0].items[1].type, 'http')
+assert.deepEqual(wire.root.request.headers, tree.headers)
+assert.deepEqual(wire.items[0].root.request.headers, folder.headers)
+assert.deepEqual(wire.items[0].items[0].request.headers, forecast.headers)
+assert.deepEqual(wire.items[0].items[0].settings, { omitHeaders: forecast.omitHeaders })
+assert.equal(wire.items[0].items[0].request.omitHeaders, undefined)
+assert.notEqual(wire.items[0].items[0].settings.omitHeaders, forecast.omitHeaders)
 assert.deepEqual(wire.items[0].items[0].request.params, detailed.items[0].items[0].request.params)
 assert.equal(wire.items[0].items[1].request.auth.basic.password, '{{token}}')
 assert.equal(wire.environments[0].variables[2].value, '')
@@ -162,12 +177,19 @@ for (const change of [
   data => { data.items[0].type = 'ws' },
   data => { data.brunoConfig.proxy.enabled = true },
   data => { data.brunoConfig.scripts = { moduleWhitelist: ['crypto'] } },
-  data => { data.root = { request: { headers: [row('X-Unsupported', '1')] } } },
+  data => { data.root = { request: { headers: [row('X-Unsupported', 'do-not-print\nX-Injected: 1')] } } },
+  data => { data.root = { request: { headers: [{ ...row('X-Note', '1'), description: 'do-not-print' }] } } },
+  data => { data.root = { request: { headers: [row('Bad Name', 'do-not-print', false)] } } },
   data => { data.root = { request: { auth: { mode: 'inherit' } } } },
   data => { data.root = { request: { auth: { mode: 'none', basic: { password: 'do-not-print' } } } } },
   data => { data.root = { request: { auth: { mode: 'apikey', apikey: { key: 'missing', value: 'do-not-print' } } } } },
   data => { data.root = { request: { auth: { mode: 'bearer', bearer: { token: 'do-not-print\nheader' } } } } },
   data => { data.items[0].settings.timeout = 10 },
+  data => { data.items[0].settings.omitHeaders = 'Accept' },
+  data => { data.items[0].settings.omitHeaders = ['Accept', 'accept'] },
+  data => { data.items[0].settings.omitHeaders = ['X-Injected\ndo-not-print'] },
+  data => { data.items[0].request.omitHeaders = ['Accept'] },
+  data => { data.items = [{ type: 'folder', name: 'Folder', settings: { omitHeaders: ['Accept'] }, items: [] }] },
   data => { data.items[0].examples = [{ name: 'unsupported' }] },
   data => { data.items[0].request.params = [{ ...row('id', '1'), type: 'path' }] },
   data => { data.items[0].request.params = [{ ...row('extra', '1'), type: 'query' }] },
@@ -190,6 +212,8 @@ for (const change of [
   rejected(() => importBruno(data))
 }
 rejected(() => exportBruno({ ...tree, scripts: { unknown: 'do-not-print' } }))
+rejected(() => exportBruno({ ...tree, headers: [row('Bad Name', 'do-not-print')] }))
+rejected(() => exportBruno({ ...sample, items: [{ ...first, request: { ...first.request, omitHeaders: [''] } }] }))
 rejected(() => exportBruno({ ...tree, auth: { type: 'none', password: 'do-not-print' } }))
 rejected(() => exportBruno({ ...tree, items: [{ ...folder, auth: protectedTree.auth }] }))
 rejected(() => exportBruno({ ...tree, environments: [{ name: 'E',

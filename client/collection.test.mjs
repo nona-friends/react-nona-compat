@@ -96,7 +96,7 @@ try {
 
   // Leave the files discoverable, but never send without required inherited behavior.
   for (const inherited of [
-    'auth {\n  mode: bearer\n}\n', 'headers {\n  X-Required: token\n}\n',
+    'auth {\n  mode: bearer\n}\n', 'headers {\n  Host: token\n}\n',
     'script:unsupported {\n  throw Error("never run")\n}\n',
     'vars:pre-request {\n  @number\n  amount: 10\n}\n',
     'vars:pre-request {\n  key: {{process.env.TOKEN}}\n}\n',

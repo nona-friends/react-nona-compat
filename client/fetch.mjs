@@ -7,6 +7,18 @@ const base = 'https://raw.githubusercontent.com/usebruno/bruno/' + revision + '/
 const target = new URL('./upstream/', import.meta.url)
 const sseParser = 'packages/bruno-electron/src/utils/sse-event-parser.js'
 const files = {
+  'e2e/tests/response/timeline-headers/fixtures/collections/bru/bruno.json':
+    '70f7334a002c3177de0ad9f1d8b405573c768e334dc44a4f71cd8e07662fca57',
+  'e2e/tests/response/timeline-headers/fixtures/collections/bru/collection.bru':
+    '3b84e4193f23c52571c9ac0c92c01c2a7633eb7caf1740244008110556a110b2',
+  'e2e/tests/response/timeline-headers/fixtures/collections/bru/folder-1/folder.bru':
+    '691be276d6fd6ff4a76ae9f8012b110d14545283f181adcab382713e67bfb563',
+  'e2e/tests/response/timeline-headers/fixtures/collections/bru/folder-1/folder-2/folder.bru':
+    '16b821b5d7ee5451d2ec0fc1c547e41b7c0828111cf04efdc37867f062aa2e59',
+  'e2e/tests/response/timeline-headers/fixtures/collections/bru/folder-1/folder-2/get-headers.bru':
+    '8fa62c9e26f120eacf1d77b5076534c750e4f9ee880fac68c6ea1dfb6d03158c',
+  'packages/bruno-common/src/headers/default-headers.ts':
+    '0695b9e1fa06d517e2d4acb5dda43951938a8d8ab30b695362877c106f83ab95',
   'e2e/tests/auth/apikey/fixtures/collections/apikey-auth-mode-test/dynamic-header-key.bru':
     'e9fe7471878844b380a7233e553e895c5199ce590da7e98f8b2b5728b44d5d53',
   'e2e/tests/auth/apikey/fixtures/collections/apikey-auth-mode-test/dynamic-query-key.bru':

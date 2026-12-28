@@ -109,6 +109,30 @@ try {
     tests: "test('manual bearer', () => expect(req.getAuthMode()).to.equal('bearer'))"
   } })
   assert.deepEqual(manual.checks.map(c => c.passed), [true])
+  const mixed = await send({ ...ping, scripts: {
+    pre: "req.setHeader('Authorization', 'Bearer demo')",
+    tests: "test('inherited bearer', () => expect(req.getAuthMode()).to.equal('bearer'))"
+  } }, { entry: { inheritedHeaders: [{ name: 'authorization', value: 'Basic initial' }] } })
+  assert.deepEqual(mixed.checks.map(c => c.passed), [true])
+  assert.equal(sent.at(-1).headers.authorization, 'Bearer demo')
+  const replaced = await send({ ...ping, inherit: true, scripts: {
+    pre: `req.deleteHeader('x-scope')
+      req.setHeader('x-SCOPE', 'replacement')
+      expect(req.getAuthMode()).to.equal('apikey')`,
+    tests: "test('API key restored', () => expect(req.getAuthMode()).to.equal('apikey'))"
+  } }, { entry: { inheritedAuth } })
+  assert.deepEqual(replaced.checks.map(c => c.passed), [true])
+  assert.equal(sent.at(-1).headers['x-scope'], 'replacement')
+  for (const inheritedAuth of [{ type: 'bearer', token: 'test' }, { type: 'basic', username: 'test', password: 'pass' }]) {
+    const stripped = await send({ ...ping, inherit: true, method: 'POST', bodyType: 'json', body: '{}', scripts: {
+      pre: `req.deleteHeaders(['authorization', 'content-TYPE'])
+        expect(req.getAuthMode()).to.equal('none')`
+    } }, { entry: { inheritedAuth } })
+    assert.equal(stripped.status, 200)
+    assert.equal(sent.at(-1).headers.authorization, undefined)
+    assert.equal(sent.at(-1).headers['content-type'], undefined)
+    assert.equal(sent.at(-1).body, '{}')
+  }
 
   const scoped = { collectionVariables: [{ name: 'team', value: 'root' }],
     variables: [{ name: 'team', value: 'child', scope: 'folder' }] }

@@ -1,4 +1,6 @@
 import AuthFields, { authName, authHint } from './AuthFields.jsx'
+import { HeaderRules } from './HeaderRules.jsx'
+import { withInheritedHeaders } from './inherited-headers.js'
 import { withInheritedAuth } from './collection.js'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { replyPage, rpc } from './grpc.js'
@@ -51,6 +53,7 @@ function updateView(previous, event, list) {
 
 export default function GrpcView({ request, path, note, edit, save, onText, entry, environment, timeout, trace,
   onStreamPath, streamElsewhere, onBusy, leave, collections, cycleAuth, options }) {
+  const [rules, setRules] = useState(false)
   const [panel, setPanel] = useState('Schema')
   // A file can name a schema, but only a launch option or an explicit
   // choice in this collection can grant access to it.
@@ -141,7 +144,7 @@ export default function GrpcView({ request, path, note, edit, save, onText, entr
     active.current = job
     setView({ ...idle, busy: true, status: list ? 'Discovering methods' : 'Calling' })
     try {
-      job.rpc = rpc(withInheritedAuth(request, entry), { list, environment, variables: entry?.variables, trace, timeout, message: current,
+      job.rpc = rpc(withInheritedHeaders(withInheritedAuth(request, entry), entry), { list, environment, variables: entry?.variables, trace, timeout, message: current,
         schema: reflection ? '' : schema, imports: reflection ? '' : imports, ca: options?.ca,
         update(event) {
           if (active.current !== job) return
@@ -171,10 +174,12 @@ export default function GrpcView({ request, path, note, edit, save, onText, entr
   function field(patch) {
     edit({ headers: headers.map((h, i) => row === i ? { ...h, ...patch } : h) })
   }
+  if (rules) return <HeaderRules request={request} entry={entry} edit={edit} close={() => setRules(false)} trace={trace} />
   return <column>
     <row>
       <text heading width={205}>Bruno   /   gRPC</text>
       <text>{note}</text>
+      {!!entry?.inheritedHeaders?.length && <button width={122} disabled={blocked} onClick={() => setRules(true)}>Inherited</button>}
       {leave && <button width={92} disabled={blocked} onClick={leave}>HTTP</button>}
       {collections && <button width={126} disabled={blocked} onClick={collections}>Collections</button>}
       {path && <button width={104} disabled={blocked} onClick={save}>Save</button>}

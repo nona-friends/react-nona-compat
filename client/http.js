@@ -2,6 +2,7 @@ import { graphqlBody } from './graphql.js'
 import { isRowBody, prepareBody } from './bodies.js'
 import { isEventStream, readEventStream } from './sse.js'
 import { applyApiKey } from './auth.js'
+import { withDefaults, requestWithOmissions } from './default-headers.js'
 
 const previewLimit = 32768
 export const credentials = /authorization|cookie|api[-_]?key|secret|token|password/i
@@ -104,8 +105,12 @@ export async function fetchResponse(request, signal, approveUpload) {
     body = type === 'none' ? undefined : type === 'graphql' ? graphqlBody(request) : request.body
     mime = type === 'json' || type === 'graphql' ? 'application/json' : 'text/plain'
   }
-  if (body !== undefined && !contentType) headers.push(['Content-Type', mime])
-  return fetch(url, { method, headers, body, signal, redirect: 'manual' })
+  const omitMime = body !== undefined && !contentType &&
+    request.omitHeaders?.some(name => name.toLowerCase() === 'content-type')
+  if (body !== undefined && !contentType && !omitMime) headers.push(['Content-Type', mime])
+  const { fields, direct } = withDefaults(headers, request.omitHeaders)
+  if (direct || omitMime) return requestWithOmissions(url, method, fields, body, signal)
+  return fetch(url, { method, headers: fields, body, signal, redirect: 'manual' })
 }
 
 export async function exchange(request, signal, trace, approveUpload, onStream) {

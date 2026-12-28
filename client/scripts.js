@@ -4,6 +4,7 @@ import { evaluateAssertions } from './assertions.js'
 import { checkEditorText } from './bru.js'
 import { isRowBody } from './bodies.js'
 import { withInheritedAuth } from './scope-auth.js'
+import { withInheritedHeaders } from './inherited-headers.js'
 import { applyApiKey, validateApiKey } from './auth.js'
 
 function failure(message = 'Script failed or exceeded its limits.') {
@@ -59,7 +60,7 @@ export async function scriptedExchange(draft, {
   environment = null, entry, signal, trace = false, enabled = false, runtime = new Map(), executable, approveUpload, onStream
 } = {}) {
   const variables = entry?.variables || []
-  draft = withInheritedAuth(draft, entry)
+  draft = withInheritedHeaders(withInheritedAuth(draft, entry), entry)
   const scopes = [...(entry?.scripts || []), draft.scripts].filter(Boolean)
   const needed = scopes.some(scope => scope.pre || scope.post || scope.tests)
   if (needed && !enabled) throw failure('Enable scripts first. Review this request and its inherited scripts.')
@@ -110,12 +111,17 @@ export async function scriptedExchange(draft, {
             (change.bodyType === 'graphql') !== (bodyType === 'graphql')) throw failure()
         let auth = draft.auth
         if (headerKey !== undefined) {
-          const index = change.headers.findIndex(([name]) => name === headerKey)
+          const index = change.headers.findIndex(([name]) => name.toLowerCase() === headerKey.toLowerCase())
           // Do not reinsert a deleted key. Replacements still go through
           // the usual name, value and collision checks after expansion.
           auth = index < 0 ? undefined : { ...auth, value: change.headers.splice(index, 1)[0][1] }
         }
-        request = { ...draft, auth, url: change.url, method: change.method.toUpperCase(), body: change.body,
+        if (!Array.isArray(change.deleted) || change.deleted.some(key => typeof key !== 'string')) throw failure()
+        if (['basic', 'bearer'].includes(auth?.type) && (change.deleted.includes('authorization') ||
+            change.headers.some(([name]) => name.toLowerCase() === 'authorization'))) auth = undefined
+        const omitHeaders = [...new Set([...(draft.omitHeaders || []).map(name => name.toLowerCase()), ...change.deleted.filter(key =>
+          ['accept', 'accept-encoding', 'connection', 'user-agent', 'content-type'].includes(key))])]
+        request = { ...draft, auth, omitHeaders, url: change.url, method: change.method.toUpperCase(), body: change.body,
           bodyType: change.bodyType, headers: change.headers.map(([name, value]) => ({ name, value, enabled: true })) }
       }
       current = next

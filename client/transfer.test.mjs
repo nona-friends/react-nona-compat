@@ -115,6 +115,52 @@ try {
     assert.deepEqual(effective('Nearest'), { type: 'bearer', token: '{{team}}' })
     assert.equal(effective('Stopped'), undefined)
   }
+  // Start on disk, not with the JSON writer. Declarations must stay in the
+  // original scopes, including a disabled header between two active rows.
+  const project = join(dir, 'Scoped')
+  mkdirSync(join(project, 'Team'), { recursive: true })
+  writeFileSync(join(project, 'bruno.json'), JSON.stringify({ name: 'Scoped', type: 'collection', version: '1' }))
+  writeFileSync(join(project, 'collection.bru'),
+    'headers {\n  X-Client: {{tenant}}\n  ~X-Old: disabled\n  X-Other: root\n}\n')
+  writeFileSync(join(project, 'Team', 'folder.bru'),
+    'meta {\n  name: Team\n  seq: 1\n}\n\nheaders {\n  x-client: folder\n}\n')
+  writeFileSync(join(project, 'Team', 'Status.bru'), [
+    'meta {', '  name: Status', '  type: http', '  seq: 1', '}', '',
+    'get {', '  url: https://example.org/', '  body: none', '  auth: none', '}', '',
+    'headers {', '  Accept: application/json', '}', '',
+    'settings {', '  omitHeaders: [', '    User-Agent', '    Accept', '  ]', '}', ''
+  ].join('\n'))
+  assert.throws(() => planExport(project, true), /Postman cannot preserve collection or folder headers/)
+  const document = readCollectionFile(planExport(project, false).save(dir, 'scoped.json'))
+  const scoped = JSON.parse(document)
+  assert.deepEqual(scoped.root.request.headers, [
+    { name: 'X-Client', value: '{{tenant}}', enabled: true },
+    { name: 'X-Old', value: 'disabled', enabled: false },
+    { name: 'X-Other', value: 'root', enabled: true }
+  ])
+  assert.deepEqual(scoped.items[0].root.request.headers, [{ name: 'x-client', value: 'folder', enabled: true }])
+  const status = scoped.items[0].items[0]
+  assert.deepEqual(status.request.headers, [{ name: 'Accept', value: 'application/json', enabled: true }])
+  assert.deepEqual(status.settings.omitHeaders, ['User-Agent', 'Accept'])
+  const clone = planImport(document).save(dir, 'Scoped copy')
+  const copied = JSON.parse(readCollectionFile(planExport(clone, false).save(dir, 'scoped-again.json')))
+  assert.deepEqual(copied, scoped)
+  assert.match(readFileSync(join(clone, 'collection.bru'), 'utf8'), /~X-Old: disabled/)
+  assert.match(readFileSync(join(clone, 'Team', 'folder.bru'), 'utf8'), /x-client: folder/)
+  const restored = loadRequest(join(clone, 'Team', 'Status.bru'), { collection: true })
+  assert.deepEqual(restored.omitHeaders, status.settings.omitHeaders)
+  assert.doesNotMatch(restored._source, /x-client|tenant|X-Old/i)
+
+  // A request's automatic defaults can be suppressed in both formats.
+  const standalone = { info: source.info, item: [
+    { ...child('Example'), protocolProfileBehavior: { disabledSystemHeaders: { 'user-agent': true } } }
+  ] }
+  const plain = planImport(JSON.stringify(standalone)).save(dir, 'Suppressed defaults')
+  const automatic = planExport(plain, true).save(dir, 'suppressed.json')
+  assert.deepEqual(JSON.parse(readCollectionFile(automatic)).item[0].protocolProfileBehavior,
+    standalone.item[0].protocolProfileBehavior)
+  assert.deepEqual(loadRequest(join(plain, 'Example.bru'), { collection: true }).omitHeaders, ['user-agent'])
+
   const tooMany = { info: source.info, item: Array(5001).fill({ name: 'Group', item: [] }) }
   assert.throws(() => planImport(JSON.stringify(tooMany)), /5,000 items/)
   let nested = [source.item[0]]
