@@ -1,0 +1,16 @@
+syntax = "proto3";
+package demo;
+
+import "grpc-types.proto";
+
+message Reply {
+  string text = 1;
+  int64 id = 2;
+}
+
+service Ledger {
+  rpc Echo(Entry) returns (Reply);
+  rpc Watch(Entry) returns (stream Reply);
+  rpc Collect(stream Entry) returns (Reply);
+  rpc Chat(stream Entry) returns (stream Reply);
+}
